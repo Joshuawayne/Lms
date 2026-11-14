@@ -29,3 +29,15 @@ export function readApiProblem(error: unknown): ApiProblem | undefined {
     request_id: typeof data.request_id === 'string' ? data.request_id : undefined,
   }
 }
+
+/** Determine whether an error was caused by a client-side network or fetch timeout / abort. */
+export function isTimeoutError(error: unknown): boolean {
+  if (!isRecord(error)) return false
+  if (error.name === 'TimeoutError' || error.name === 'AbortError') return true
+  if (typeof error.message === 'string' && /timeout|timed?\s*out|abort|cancel/i.test(error.message)) return true
+  if (isRecord(error.cause)) {
+    if (error.cause.name === 'TimeoutError' || error.cause.name === 'AbortError') return true
+    if (typeof error.cause.message === 'string' && /timeout|timed?\s*out|abort|cancel/i.test(error.cause.message)) return true
+  }
+  return false
+}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from typing import Any
 
@@ -59,6 +60,17 @@ class FixtureLedger:
         self._url = target.maintenance_url_for(target.database)
         self._run = uuid.uuid4().hex[:8]
         self._program_ids: list[uuid.UUID] = []
+        self._account_ids: list[uuid.UUID] = []
+        self._supabase_user_ids: list[uuid.UUID] = []
+        self._rate_limit_keys: list[str] = []
+        self._guardian_profile_ids: list[uuid.UUID] = []
+        self._learner_profile_ids: list[uuid.UUID] = []
+        self._guardian_learner_link_ids: list[uuid.UUID] = []
+        self._guardian_authority_check_ids: list[uuid.UUID] = []
+        self._document_acceptance_ids: list[uuid.UUID] = []
+        self._guardian_consent_ids: list[uuid.UUID] = []
+        self._consent_event_ids: list[uuid.UUID] = []
+        self._document_version_ids: list[uuid.UUID] = []
 
     def connect(self) -> psycopg.Connection[dict[str, Any]]:
         return psycopg.connect(self._url, autocommit=True, row_factory=dict_row)
@@ -126,18 +138,693 @@ class FixtureLedger:
         assert row is not None
         return next(iter(row.values()))
 
-    def cleanup(self) -> None:
-        if not self._program_ids:
-            return
+    def register_supabase_user(self, supabase_user_id: uuid.UUID) -> uuid.UUID:
+        """Track a synthetic Supabase user UUID so its account/sessions are removed on cleanup."""
+        self._supabase_user_ids.append(supabase_user_id)
+        return supabase_user_id
+
+    def register_rate_limit_key(self, key: str) -> str:
+        """Track a rate-limit bucket key so it is removed on cleanup."""
+        self._rate_limit_keys.append(key)
+        return key
+
+    def register_guardian_profile(self, guardian_id: uuid.UUID) -> uuid.UUID:
+        """Track a guardian profile UUID created via API so it is removed on cleanup."""
+        self._guardian_profile_ids.append(guardian_id)
+        return guardian_id
+
+    def register_learner_profile(self, learner_id: uuid.UUID) -> uuid.UUID:
+        """Track a learner profile UUID created via API so it is removed on cleanup."""
+        self._learner_profile_ids.append(learner_id)
+        return learner_id
+
+    def create_account(
+        self,
+        *,
+        supabase_user_id: uuid.UUID | None = None,
+        email: str | None = None,
+        status: str = "pending_approval",
+        email_verified: bool = True,
+        guardian_verified: bool = False,
+        roles: tuple[str, ...] = (),
+    ) -> tuple[uuid.UUID, uuid.UUID]:
+        """Insert a committed LMS account and optional role assignments via the maintenance role."""
+        supa_id = supabase_user_id or uuid.uuid4()
+        acct_email = (email or f"it-{self._run}-{supa_id.hex[:8]}@example.test").lower()
+        self._supabase_user_ids.append(supa_id)
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO lms.accounts (
+                    supabase_user_id, email, email_verified, guardian_verified,
+                    display_name, status, approved_at
+                ) VALUES (
+                    %s, %s, %s, %s, 'Fixture Account', %s::lms.account_status,
+                    CASE WHEN %s = 'active' THEN now() ELSE NULL END
+                ) RETURNING id
+                """,
+                (supa_id, acct_email, email_verified, guardian_verified, status, status),
+            ).fetchone()
+            assert row is not None
+            account_id: uuid.UUID = row["id"]
+            self._account_ids.append(account_id)
+            for role in roles:
+                conn.execute(
+                    """
+                    INSERT INTO lms.account_role_assignments (
+                        account_id, role, status
+                    ) VALUES (%s, %s::lms.portal_role, 'active')
+                    """,
+                    (account_id, role),
+                )
+        return account_id, supa_id
+
+    def create_session(
+        self,
+        *,
+        account_id: uuid.UUID,
+        supabase_user_id: uuid.UUID,
+        aal: str = "aal2",
+        status: str = "active",
+        expired: bool = False,
+    ) -> str:
+        """Insert an application session and return its 64-character hex token_hash."""
+        token_hash = hashlib.sha256(uuid.uuid4().bytes).hexdigest()
+        csrf_hash = hashlib.sha256(uuid.uuid4().bytes).hexdigest()
+        created_expr = "now() - interval '10 hours'" if expired else "now() - interval '5 minutes'"
+        expires_expr = "now() - interval '1 hour'" if expired else "now() + interval '8 hours'"
         with self.connect() as conn:
             conn.execute(
-                "DELETE FROM lms.application_audit_events WHERE application_id IN "
-                "(SELECT id FROM lms.enrolment_applications WHERE program_id = ANY(%s))",
-                (self._program_ids,),
+                f"""
+                INSERT INTO lms.application_sessions (
+                    token_hash, csrf_token_hash, account_id, supabase_user_id,
+                    aal, mfa_verified_at, encrypted_access_token, encrypted_refresh_token,
+                    provider_token_expires_at, status, created_at, last_activity_at,
+                    idle_expires_at, absolute_expires_at
+                ) VALUES (
+                    %s, %s, %s, %s,
+                    %s::lms.mfa_assurance_level,
+                    CASE WHEN %s = 'aal2' THEN {created_expr} ELSE NULL END,
+                    %s, %s,
+                    {expires_expr}, %s::lms.session_status,
+                    {created_expr}, {created_expr},
+                    {expires_expr}, {expires_expr}
+                )
+                """,
+                (
+                    token_hash,
+                    csrf_hash,
+                    account_id,
+                    supabase_user_id,
+                    aal,
+                    aal,
+                    b"encrypted-access",
+                    b"encrypted-refresh",
+                    status,
+                ),
             )
-            conn.execute(
-                "DELETE FROM lms.enrolment_applications WHERE program_id = ANY(%s)",
-                (self._program_ids,),
+        return token_hash
+
+    def _ensure_reviewer_account(self) -> uuid.UUID:
+        """Create or reuse an active administrator account for verified fixture records."""
+        if not hasattr(self, "_default_reviewer_id") or self._default_reviewer_id is None:
+            reviewer_id, _ = self.create_account(status="active", roles=("administrator",))
+            self._default_reviewer_id: uuid.UUID | None = reviewer_id
+        return self._default_reviewer_id
+
+    def create_guardian_profile(
+        self,
+        *,
+        account_id: uuid.UUID | None = None,
+        first_name: str = "Jane",
+        last_name: str = "Wanjiku",
+        email: str = "jane@example.com",
+        phone: str | None = "+254700000001",
+        identity_verified: bool = False,
+        verified_by_account_id: uuid.UUID | None = None,
+    ) -> uuid.UUID:
+        if identity_verified and verified_by_account_id is None:
+            verified_by_account_id = self._ensure_reviewer_account()
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO lms.guardian_profiles (
+                    account_id, first_name, last_name, email, phone,
+                    identity_verified, identity_verified_at, verified_by_account_id
+                ) VALUES (
+                    %s, %s, %s, %s, %s,
+                    %s, CASE WHEN %s THEN now() ELSE NULL END, %s
+                ) RETURNING id
+                """,
+                (
+                    account_id,
+                    first_name,
+                    last_name,
+                    email,
+                    phone,
+                    identity_verified,
+                    identity_verified,
+                    verified_by_account_id,
+                ),
+            ).fetchone()
+            assert row is not None
+            gid: uuid.UUID = row["id"]
+            self._guardian_profile_ids.append(gid)
+            return gid
+
+    def create_learner_profile(
+        self,
+        *,
+        account_id: uuid.UUID | None = None,
+        first_name: str = "David",
+        last_name: str = "Wanjiku",
+        date_of_birth: str | None = "2015-05-10",
+        support_needs_notes: str | None = None,
+    ) -> uuid.UUID:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO lms.learner_profiles (
+                    account_id, first_name, last_name, date_of_birth, support_needs_notes
+                ) VALUES (%s, %s, %s, %s::date, %s)
+                RETURNING id
+                """,
+                (account_id, first_name, last_name, date_of_birth, support_needs_notes),
+            ).fetchone()
+            assert row is not None
+            lid: uuid.UUID = row["id"]
+            self._learner_profile_ids.append(lid)
+            return lid
+
+    def create_guardian_learner_link(
+        self,
+        *,
+        guardian_profile_id: uuid.UUID,
+        learner_profile_id: uuid.UUID,
+        relationship: str = "parent",
+        authority_scope: str = "full_legal_guardian",
+        status: str = "verified",
+        verified_by_account_id: uuid.UUID | None = None,
+        can_access_records: bool = True,
+    ) -> uuid.UUID:
+        if status == "verified" and verified_by_account_id is None:
+            verified_by_account_id = self._ensure_reviewer_account()
+        revoked_by: uuid.UUID | None = None
+        if status == "revoked":
+            revoked_by = verified_by_account_id or self._ensure_reviewer_account()
+            verified_by_account_id = None
+            can_access_records = False
+        elif status != "verified":
+            verified_by_account_id = None
+            can_access_records = False
+        if authority_scope == "emergency_only":
+            can_access_records = False
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO lms.guardian_learner_links (
+                    guardian_profile_id, learner_profile_id, relationship,
+                    authority_scope, status, can_access_records,
+                    verified_at, verified_by_account_id,
+                    revoked_at, revoked_by_account_id
+                ) VALUES (
+                    %s, %s, %s::lms.guardian_relationship,
+                    %s::lms.guardian_authority_scope, %s::lms.guardian_authority_status, %s,
+                    CASE WHEN %s = 'verified' THEN now() ELSE NULL END, %s,
+                    CASE WHEN %s = 'revoked' THEN now() ELSE NULL END, %s
+                ) RETURNING id
+                """,
+                (
+                    guardian_profile_id,
+                    learner_profile_id,
+                    relationship,
+                    authority_scope,
+                    status,
+                    can_access_records,
+                    status,
+                    verified_by_account_id,
+                    status,
+                    revoked_by,
+                ),
+            ).fetchone()
+            assert row is not None
+            link_id: uuid.UUID = row["id"]
+            self._guardian_learner_link_ids.append(link_id)
+        if status == "verified" and verified_by_account_id is not None:
+            self.create_guardian_authority_check(
+                link_id=link_id,
+                reviewer_account_id=verified_by_account_id,
+                decision="verified",
             )
-            conn.execute("DELETE FROM lms.programs WHERE id = ANY(%s)", (self._program_ids,))
-        self._program_ids.clear()
+        return link_id
+
+    def create_guardian_authority_check(
+        self,
+        *,
+        link_id: uuid.UUID,
+        reviewer_account_id: uuid.UUID,
+        decision: str = "verified",
+        verification_method: str = "government_id_review",
+        evidence_summary: str = "Verified national ID against legal custody document.",
+    ) -> uuid.UUID:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO lms.guardian_authority_checks (
+                    link_id, decision, verification_method, reviewer_account_id, evidence_summary
+                ) VALUES (%s, %s::lms.authority_check_decision, %s, %s, %s)
+                RETURNING id
+                """,
+                (link_id, decision, verification_method, reviewer_account_id, evidence_summary),
+            ).fetchone()
+            assert row is not None
+            cid: uuid.UUID = row["id"]
+            self._guardian_authority_check_ids.append(cid)
+            return cid
+
+    def create_document_acceptance(
+        self,
+        *,
+        document_version_id: uuid.UUID,
+        application_id: uuid.UUID | None = None,
+        account_id: uuid.UUID | None = None,
+        guardian_profile_id: uuid.UUID | None = None,
+        signer_name: str = "Jane Wanjiku",
+        signer_email: str = "jane@example.com",
+    ) -> uuid.UUID:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO lms.document_acceptances (
+                    document_version_id, application_id, account_id, guardian_profile_id,
+                    signer_name, signer_email
+                ) VALUES (%s, %s, %s, %s, %s, %s)
+                RETURNING id
+                """,
+                (
+                    document_version_id,
+                    application_id,
+                    account_id,
+                    guardian_profile_id,
+                    signer_name,
+                    signer_email,
+                ),
+            ).fetchone()
+            assert row is not None
+            aid: uuid.UUID = row["id"]
+            self._document_acceptance_ids.append(aid)
+            return aid
+
+    def create_document_version(
+        self,
+        *,
+        document_id: uuid.UUID,
+        version_number: int | None = None,
+        content_text: str = "Published fixture wording for testing.",
+        is_active: bool = True,
+        published: bool = True,
+        effective_from_sql: str | None = None,
+        effective_to_sql: str | None = None,
+    ) -> uuid.UUID:
+        """Insert a legal document version with canonical SHA-256 and register it for cleanup."""
+        digest = hashlib.sha256(content_text.encode("utf-8")).hexdigest()
+        eff_from_expr = (
+            effective_from_sql
+            if effective_from_sql is not None
+            else ("now() - interval '1 hour'" if published else "NULL")
+        )
+        eff_to_expr = effective_to_sql if effective_to_sql is not None else "NULL"
+        pub_expr = "now() - interval '1 hour'" if published else "NULL"
+        with self.connect() as conn:
+            if version_number is None:
+                max_row = conn.execute(
+                    "SELECT COALESCE(MAX(version_number), 0) + 1 AS next_v "
+                    "FROM lms.legal_document_versions WHERE document_id = %s",
+                    (document_id,),
+                ).fetchone()
+                assert max_row is not None
+                version_number = int(max_row["next_v"])
+            row = conn.execute(
+                f"""
+                INSERT INTO lms.legal_document_versions (
+                    document_id, version_number, content_text, content_sha256,
+                    published_at, effective_from, effective_to, is_active
+                ) VALUES (
+                    %s, %s, %s, %s,
+                    {pub_expr},
+                    {eff_from_expr},
+                    {eff_to_expr},
+                    %s
+                ) RETURNING id
+                """,
+                (
+                    document_id,
+                    version_number,
+                    content_text,
+                    digest,
+                    is_active,
+                ),
+            ).fetchone()
+            assert row is not None
+            vid: uuid.UUID = row["id"]
+            self._document_version_ids.append(vid)
+            return vid
+
+    def create_guardian_consent(
+        self,
+        *,
+        purpose_id: uuid.UUID,
+        document_version_id: uuid.UUID | None = None,
+        application_id: uuid.UUID | None = None,
+        guardian_profile_id: uuid.UUID | None = None,
+        learner_profile_id: uuid.UUID | None = None,
+        status: str = "granted",
+        signer_name: str = "Jane Wanjiku",
+        signer_email: str = "jane@example.com",
+    ) -> uuid.UUID:
+        if document_version_id is None:
+            with self.connect() as conn:
+                v_row = conn.execute(
+                    """
+                    SELECT v.id
+                    FROM lms.legal_document_versions v
+                    JOIN lms.consent_purposes p ON p.document_id = v.document_id
+                    WHERE p.id = %s AND v.is_active = true AND v.published_at IS NOT NULL
+                    ORDER BY v.version_number DESC
+                    LIMIT 1
+                    """,
+                    (purpose_id,),
+                ).fetchone()
+                if v_row:
+                    document_version_id = v_row["id"]
+                else:
+                    p_row = conn.execute(
+                        "SELECT document_id FROM lms.consent_purposes WHERE id = %s",
+                        (purpose_id,),
+                    ).fetchone()
+                    assert p_row is not None
+                    document_version_id = self.create_document_version(
+                        document_id=p_row["document_id"],
+                        is_active=True,
+                        published=True,
+                    )
+
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO lms.guardian_consents (
+                    purpose_id, document_version_id, application_id,
+                    guardian_profile_id, learner_profile_id, status,
+                    signer_name, signer_email
+                ) VALUES (%s, %s, %s, %s, %s, %s::lms.consent_decision_status, %s, %s)
+                RETURNING id
+                """,
+                (
+                    purpose_id,
+                    document_version_id,
+                    application_id,
+                    guardian_profile_id,
+                    learner_profile_id,
+                    status,
+                    signer_name,
+                    signer_email,
+                ),
+            ).fetchone()
+            assert row is not None
+            cid: uuid.UUID = row["id"]
+            self._guardian_consent_ids.append(cid)
+            return cid
+
+    def create_consent_event(
+        self,
+        *,
+        consent_id: uuid.UUID,
+        event_type: str = "consent_granted",
+        actor_account_id: uuid.UUID | None = None,
+        new_status: str = "granted",
+        previous_status: str | None = None,
+    ) -> uuid.UUID:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO lms.consent_events (
+                    consent_id, event_type, actor_account_id, previous_status, new_status
+                ) VALUES (
+                    %s, %s::lms.consent_event_type, %s,
+                    %s::lms.consent_decision_status, %s::lms.consent_decision_status
+                )
+                RETURNING id
+                """,
+                (consent_id, event_type, actor_account_id, previous_status, new_status),
+            ).fetchone()
+            assert row is not None
+            eid: uuid.UUID = row["id"]
+            self._consent_event_ids.append(eid)
+            return eid
+
+    def cleanup(self) -> None:
+        with self.connect() as conn:
+            if (
+                self._consent_event_ids
+                or self._guardian_consent_ids
+                or self._guardian_profile_ids
+                or self._learner_profile_ids
+                or self._program_ids
+            ):
+                conn.execute(
+                    """
+                    DELETE FROM lms.consent_events
+                    WHERE id = ANY(%s)
+                       OR consent_id = ANY(%s)
+                       OR consent_id IN (
+                           SELECT id FROM lms.guardian_consents
+                           WHERE guardian_profile_id = ANY(%s)
+                              OR learner_profile_id = ANY(%s)
+                              OR application_id IN (
+                                  SELECT id
+                                  FROM lms.enrolment_applications
+                                  WHERE program_id = ANY(%s)
+                              )
+                       )
+                    """,
+                    (
+                        self._consent_event_ids,
+                        self._guardian_consent_ids,
+                        self._guardian_profile_ids,
+                        self._learner_profile_ids,
+                        self._program_ids,
+                    ),
+                )
+                self._consent_event_ids.clear()
+
+            if (
+                self._guardian_consent_ids
+                or self._guardian_profile_ids
+                or self._learner_profile_ids
+                or self._program_ids
+                or self._document_version_ids
+            ):
+                conn.execute(
+                    """
+                    DELETE FROM lms.consent_events
+                    WHERE consent_id IN (
+                        SELECT id FROM lms.guardian_consents
+                        WHERE document_version_id = ANY(%s)
+                    )
+                    """,
+                    (self._document_version_ids,),
+                )
+                conn.execute(
+                    """
+                    DELETE FROM lms.guardian_consents
+                    WHERE id = ANY(%s)
+                       OR guardian_profile_id = ANY(%s)
+                       OR learner_profile_id = ANY(%s)
+                       OR document_version_id = ANY(%s)
+                       OR application_id IN (
+                           SELECT id FROM lms.enrolment_applications WHERE program_id = ANY(%s)
+                       )
+                    """,
+                    (
+                        self._guardian_consent_ids,
+                        self._guardian_profile_ids,
+                        self._learner_profile_ids,
+                        self._document_version_ids,
+                        self._program_ids,
+                    ),
+                )
+                self._guardian_consent_ids.clear()
+
+            if (
+                self._document_acceptance_ids
+                or self._guardian_profile_ids
+                or self._account_ids
+                or self._program_ids
+                or self._document_version_ids
+            ):
+                conn.execute(
+                    """
+                    DELETE FROM lms.document_acceptances
+                    WHERE id = ANY(%s)
+                       OR guardian_profile_id = ANY(%s)
+                       OR account_id = ANY(%s)
+                       OR document_version_id = ANY(%s)
+                       OR application_id IN (
+                           SELECT id FROM lms.enrolment_applications WHERE program_id = ANY(%s)
+                       )
+                    """,
+                    (
+                        self._document_acceptance_ids,
+                        self._guardian_profile_ids,
+                        self._account_ids,
+                        self._document_version_ids,
+                        self._program_ids,
+                    ),
+                )
+                self._document_acceptance_ids.clear()
+
+            if self._document_version_ids:
+                conn.execute(
+                    "DELETE FROM lms.legal_document_versions WHERE id = ANY(%s)",
+                    (self._document_version_ids,),
+                )
+                self._document_version_ids.clear()
+
+            if (
+                self._guardian_authority_check_ids
+                or self._guardian_learner_link_ids
+                or self._guardian_profile_ids
+                or self._learner_profile_ids
+                or self._account_ids
+            ):
+                conn.execute(
+                    """
+                    DELETE FROM lms.guardian_authority_checks
+                    WHERE id = ANY(%s)
+                       OR link_id = ANY(%s)
+                       OR reviewer_account_id = ANY(%s)
+                       OR link_id IN (
+                           SELECT id FROM lms.guardian_learner_links
+                           WHERE guardian_profile_id = ANY(%s)
+                              OR learner_profile_id = ANY(%s)
+                       )
+                    """,
+                    (
+                        self._guardian_authority_check_ids,
+                        self._guardian_learner_link_ids,
+                        self._account_ids,
+                        self._guardian_profile_ids,
+                        self._learner_profile_ids,
+                    ),
+                )
+                self._guardian_authority_check_ids.clear()
+
+            if (
+                self._guardian_learner_link_ids
+                or self._guardian_profile_ids
+                or self._learner_profile_ids
+            ):
+                conn.execute(
+                    """
+                    DELETE FROM lms.guardian_learner_links
+                    WHERE id = ANY(%s)
+                       OR guardian_profile_id = ANY(%s)
+                       OR learner_profile_id = ANY(%s)
+                    """,
+                    (
+                        self._guardian_learner_link_ids,
+                        self._guardian_profile_ids,
+                        self._learner_profile_ids,
+                    ),
+                )
+                self._guardian_learner_link_ids.clear()
+
+            if self._program_ids:
+                conn.execute(
+                    "DELETE FROM lms.application_audit_events WHERE application_id IN "
+                    "(SELECT id FROM lms.enrolment_applications WHERE program_id = ANY(%s))",
+                    (self._program_ids,),
+                )
+                conn.execute(
+                    "DELETE FROM lms.enrolment_applications WHERE program_id = ANY(%s)",
+                    (self._program_ids,),
+                )
+
+            if self._guardian_profile_ids:
+                conn.execute(
+                    "DELETE FROM lms.guardian_profiles WHERE id = ANY(%s)",
+                    (self._guardian_profile_ids,),
+                )
+                self._guardian_profile_ids.clear()
+
+            if self._learner_profile_ids:
+                conn.execute(
+                    "DELETE FROM lms.learner_profiles WHERE id = ANY(%s)",
+                    (self._learner_profile_ids,),
+                )
+                self._learner_profile_ids.clear()
+
+            if self._rate_limit_keys:
+                conn.execute(
+                    "DELETE FROM lms.auth_rate_limits WHERE bucket_key = ANY(%s)",
+                    (self._rate_limit_keys,),
+                )
+                self._rate_limit_keys.clear()
+
+            if self._account_ids or self._supabase_user_ids:
+                conn.execute(
+                    """
+                    DELETE FROM lms.identity_audit_events
+                    WHERE actor_account_id = ANY(%s)
+                       OR target_account_id = ANY(%s)
+                       OR target_Account_id IN (
+                           SELECT id FROM lms.accounts WHERE supabase_user_id = ANY(%s)
+                       )
+                       OR actor_account_id IN (
+                           SELECT id FROM lms.accounts WHERE supabase_user_id = ANY(%s)
+                       )
+                    """,
+                    (
+                        self._account_ids,
+                        self._account_ids,
+                        self._supabase_user_ids,
+                        self._supabase_user_ids,
+                    ),
+                )
+                conn.execute(
+                    """
+                    DELETE FROM lms.application_sessions
+                    WHERE account_id = ANY(%s) OR supabase_user_id = ANY(%s)
+                    """,
+                    (self._account_ids, self._supabase_user_ids),
+                )
+                conn.execute(
+                    """
+                    DELETE FROM lms.account_role_assignments
+                    WHERE account_id = ANY(%s)
+                       OR account_id IN (
+                           SELECT id FROM lms.accounts WHERE supabase_user_id = ANY(%s)
+                       )
+                    """,
+                    (self._account_ids, self._supabase_user_ids),
+                )
+                conn.execute(
+                    """
+                    DELETE FROM lms.portal_mutation_receipts
+                    WHERE account_id = ANY(%s)
+                       OR account_id IN (
+                           SELECT id FROM lms.accounts WHERE supabase_user_id = ANY(%s)
+                       )
+                    """,
+                    (self._account_ids, self._supabase_user_ids),
+                )
+                conn.execute(
+                    "DELETE FROM lms.accounts WHERE id = ANY(%s) OR supabase_user_id = ANY(%s)",
+                    (self._account_ids, self._supabase_user_ids),
+                )
+                self._account_ids.clear()
+                self._supabase_user_ids.clear()
+
+            if self._program_ids:
+                conn.execute("DELETE FROM lms.programs WHERE id = ANY(%s)", (self._program_ids,))
+                self._program_ids.clear()

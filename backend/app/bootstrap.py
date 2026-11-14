@@ -15,7 +15,34 @@ from app.api.middleware.submission_protection import SubmissionProtectionMiddlew
 from app.api.problem_details import ApiProblem, ProblemDetails, problem_response
 from app.api.v1.router import router
 from app.config import Settings
-from app.infrastructure.database.connection import PostgresProbe, create_connection_factory
+from app.infrastructure.database.connection import (
+    PostgresProbe,
+    create_connection_factory,
+    create_portal_connection_factory,
+)
+from app.modules.identity.application.errors import AuthServiceUnavailableError
+from app.modules.identity.application.ports import (
+    AuthRateLimiterPort,
+    IdentityProviderPort,
+    IdentityRepositoryPort,
+    TokenCipherPort,
+)
+from app.modules.identity.infrastructure.crypto import FernetTokenCipher
+from app.modules.identity.infrastructure.jwt_verifier import SupabaseJwtVerifier
+from app.modules.identity.infrastructure.postgres import (
+    PostgresAuthRateLimiter,
+    PostgresIdentityRepository,
+)
+from app.modules.identity.infrastructure.supabase_auth import SupabaseAuthAdapter
+from app.modules.people.application.errors import PeopleServiceUnavailableError
+from app.modules.people.application.ports import (
+    FamilyPortalRepositoryPort,
+    PublicLegalDocumentRepositoryPort,
+)
+from app.modules.people.infrastructure.postgres import (
+    PostgresFamilyPortalRepository,
+    PostgresPublicLegalDocumentRepository,
+)
 from app.modules.programs.application.errors import ProgramServiceUnavailableError
 from app.modules.programs.application.ports import (
     ApplicationRepository,
@@ -33,6 +60,12 @@ def create_app(
     database_probe: DatabaseProbe | None = None,
     program_repository: ProgramRepository | None = None,
     application_repository: ApplicationRepository | None = None,
+    identity_provider: IdentityProviderPort | None = None,
+    identity_repository: IdentityRepositoryPort | None = None,
+    token_cipher: TokenCipherPort | None = None,
+    auth_rate_limiter: AuthRateLimiterPort | None = None,
+    public_legal_document_repository: PublicLegalDocumentRepositoryPort | None = None,
+    family_portal_repository: FamilyPortalRepositoryPort | None = None,
 ) -> FastAPI:
     settings = settings if settings is not None else Settings()
     if settings.database_url is not None:
@@ -48,11 +81,53 @@ def create_app(
                 settings.database_url, settings.database_sslrootcert
             )
             application_repository = PostgresApplicationRepository(factory)
+        if public_legal_document_repository is None:
+            factory = create_connection_factory(
+                settings.database_url, settings.database_sslrootcert
+            )
+            public_legal_document_repository = PostgresPublicLegalDocumentRepository(factory)
+
+    if settings.auth_token_encryption_key is not None and token_cipher is None:
+        token_cipher = FernetTokenCipher(settings.auth_token_encryption_key)
+
+    if settings.portal_database_url is not None:
+        portal_factory = create_portal_connection_factory(
+            settings.portal_database_url, settings.database_sslrootcert
+        )
+        if identity_repository is None:
+            identity_repository = PostgresIdentityRepository(portal_factory)
+        if auth_rate_limiter is None:
+            auth_rate_limiter = PostgresAuthRateLimiter(portal_factory)
+        if family_portal_repository is None:
+            family_portal_repository = PostgresFamilyPortalRepository(portal_factory)
+
+    if (
+        settings.supabase_url is not None
+        and settings.supabase_publishable_key is not None
+        and settings.supabase_auth_base_url is not None
+        and settings.supabase_jwks_url is not None
+        and settings.supabase_jwt_issuer is not None
+        and identity_provider is None
+    ):
+        jwt_verifier = SupabaseJwtVerifier(
+            issuer=settings.supabase_jwt_issuer,
+            jwks_url=settings.supabase_jwks_url,
+            publishable_key=settings.supabase_publishable_key,
+            legacy_hs256_secret=settings.supabase_jwt_legacy_secret,
+        )
+        identity_provider = SupabaseAuthAdapter(
+            auth_base_url=settings.supabase_auth_base_url,
+            publishable_key=settings.supabase_publishable_key,
+            jwt_verifier=jwt_verifier,
+            secret_key=settings.supabase_secret_key,
+        )
 
     app = FastAPI(
         title="Jjenga Code LMS API",
         version=__version__,
-        description="Core catalogue, programs and enrolment applications.",
+        description=(
+            "Core catalogue, programs, enrolment applications, and authenticated portal sessions."
+        ),
         docs_url="/api/docs",
         redoc_url=None,
         openapi_url="/api/openapi.json",
@@ -67,14 +142,28 @@ def create_app(
             for status in [404, 422, 500]
         },
     )
+    app.state.settings = settings
     app.state.database_probe = database_probe
     app.state.program_repository = program_repository
     app.state.application_repository = application_repository
+    app.state.identity_provider = identity_provider
+    app.state.identity_repository = identity_repository
+    app.state.token_cipher = token_cipher
+    app.state.auth_rate_limiter = auth_rate_limiter
+    app.state.public_legal_document_repository = public_legal_document_repository
+    app.state.family_portal_repository = family_portal_repository
 
     @app.exception_handler(ApiProblem)
     async def handle_problem(request: Request, error: ApiProblem) -> JSONResponse:
+        headers = dict(error.headers or {})
+        if request.url.path.startswith(("/api/v1/auth", "/api/v1/me", "/api/v1/admin")):
+            headers.setdefault("Cache-Control", "no-store, private")
         return problem_response(
-            request, status=error.status, title=error.title, detail=error.detail
+            request,
+            status=error.status,
+            title=error.title,
+            detail=error.detail,
+            headers=headers,
         )
 
     @app.exception_handler(ProgramServiceUnavailableError)
@@ -89,6 +178,33 @@ def create_app(
             title="Service Unavailable",
             detail=error.message,
             headers={"Retry-After": "5"},
+        )
+
+    @app.exception_handler(AuthServiceUnavailableError)
+    async def handle_auth_unavailable(
+        request: Request, error: AuthServiceUnavailableError
+    ) -> JSONResponse:
+        return problem_response(
+            request,
+            status=503,
+            title="Authentication Service Unavailable",
+            detail=error.message,
+            headers={"Retry-After": "5", "Cache-Control": "no-store, private"},
+        )
+
+    @app.exception_handler(PeopleServiceUnavailableError)
+    async def handle_people_unavailable(
+        request: Request, error: PeopleServiceUnavailableError
+    ) -> JSONResponse:
+        headers: dict[str, str] = {"Retry-After": "5"}
+        if request.url.path.startswith(("/api/v1/auth", "/api/v1/me", "/api/v1/admin")):
+            headers["Cache-Control"] = "no-store, private"
+        return problem_response(
+            request,
+            status=503,
+            title="Service Unavailable",
+            detail=error.message,
+            headers=headers,
         )
 
     @app.exception_handler(HTTPException)
@@ -134,9 +250,9 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_credentials=False,
-        allow_methods=["GET", "POST"],
-        allow_headers=["Accept", "Content-Type", "X-Request-ID"],
-        expose_headers=["X-Request-ID"],
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+        allow_headers=["Accept", "Content-Type", "X-Request-ID", "X-CSRF-Token"],
+        expose_headers=["X-Request-ID", "Retry-After"],
     )
     return app

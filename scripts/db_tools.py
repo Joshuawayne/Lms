@@ -85,6 +85,7 @@ def cmd_apply_migration(args: argparse.Namespace) -> None:
     url = _runtime_maintenance_url()
     print(f"Applying {path.name} to {_describe(url)}")
     with psycopg.connect(url, autocommit=True) as conn:
+        conn.execute("SET client_encoding TO 'utf8'")
         conn.execute(path.read_text(encoding="utf-8"))  # type: ignore[arg-type]
     print("Applied.")
 

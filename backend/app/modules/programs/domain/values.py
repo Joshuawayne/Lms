@@ -58,3 +58,10 @@ class GuardianRelationship(StrEnum):
     GRANDPARENT = "grandparent"
     SIBLING = "sibling"
     OTHER = "other"
+
+
+class ApplicationConsentDecisionStatus(StrEnum):
+    """Explicit initial consent decision status supplied with an application."""
+
+    GRANTED = "granted"
+    DENIED = "denied"

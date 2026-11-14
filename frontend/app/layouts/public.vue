@@ -51,6 +51,13 @@ const navLinks = [
           >
             {{ link.label }}
           </NuxtLink>
+          <NuxtLink
+            to="/sign-in"
+            class="text-sm font-medium text-navy-700 hover:text-purple-600 transition-colors duration-150 py-1"
+            active-class="!text-purple-600 font-semibold"
+          >
+            Sign in
+          </NuxtLink>
           <NuxtLink to="/programs" class="ml-2">
             <UButton
               color="primary"
@@ -92,7 +99,14 @@ const navLinks = [
               {{ link.label }}
             </NuxtLink>
           </div>
-          <div class="mt-4 pt-3 border-t border-navy-100">
+          <div class="mt-4 pt-3 border-t border-navy-100 space-y-2">
+            <NuxtLink
+              to="/sign-in"
+              class="block py-2.5 px-3 rounded-lg text-base font-medium text-navy-800 hover:bg-navy-50 hover:text-purple-600 transition-colors text-center"
+              active-class="!text-purple-600 !bg-purple-50 font-semibold"
+            >
+              Sign in
+            </NuxtLink>
             <NuxtLink to="/programs" class="block">
               <UButton color="primary" block class="bg-purple-600 hover:bg-purple-700 text-white font-medium rounded-full py-2.5">
                 Explore programs

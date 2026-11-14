@@ -27,6 +27,7 @@ from support.fixture_ledger import FIXTURE_SLUG_PREFIX, FixtureLedger
 from app.infrastructure.database.connection import (
     AsyncConnectionFactory,
     create_connection_factory,
+    create_portal_connection_factory,
 )
 
 # psycopg's async driver cannot run on the Windows Proactor loop.
@@ -59,7 +60,8 @@ def database_target() -> Iterator[DatabaseTarget]:
         row = conn.execute(
             "SELECT count(*) FROM lms.programs WHERE slug LIKE %s", (f"{FIXTURE_SLUG_PREFIX}%",)
         ).fetchone()
-    assert row is not None and row[0] == 0, "Test fixtures leaked into the test database."
+    assert row is not None, "Test fixtures leaked into the test database."
+    assert row[0] == 0, "Test fixtures leaked into the test database."
 
 
 @pytest.fixture
@@ -75,3 +77,11 @@ def ledger(database_target: DatabaseTarget) -> Iterator[FixtureLedger]:
 def api_factory(database_target: DatabaseTarget) -> AsyncConnectionFactory:
     """Production connection factory (autocommit + SET ROLE lms_api) aimed at the test DB."""
     return create_connection_factory(SecretStr(database_target.api_url))
+
+
+@pytest.fixture
+def portal_factory(database_target: DatabaseTarget) -> AsyncConnectionFactory:
+    """Portal connection factory (autocommit + SET ROLE lms_portal) aimed at the test DB."""
+    return create_portal_connection_factory(
+        SecretStr(database_target.maintenance_url_for(database_target.database))
+    )

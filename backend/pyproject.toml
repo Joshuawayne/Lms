@@ -9,6 +9,9 @@ dependencies = [
   "uvicorn[standard]>=0.40,<1",
   "pydantic-settings>=2.10,<3",
   "psycopg[binary]>=3.2,<4",
+  "cryptography>=44.0",
+  "pyjwt>=2.10",
+  "httpx2>=2.16.0",
 ]
 
 [dependency-groups]
@@ -41,6 +44,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
+explicit_package_bases = true
 files = ["app"]
 
 [tool.importlinter]
@@ -75,6 +79,8 @@ forbidden_modules = [
   "psycopg",
   "httpx2",
   "uvicorn",
+  "cryptography",
+  "jwt",
   "app.api",
   "app.infrastructure",
   "app.config",
@@ -160,6 +166,8 @@ forbidden_modules = [
   "psycopg",
   "httpx2",
   "uvicorn",
+  "cryptography",
+  "jwt",
   "app.api",
   "app.infrastructure",
   "app.config",

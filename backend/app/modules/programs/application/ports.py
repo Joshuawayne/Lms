@@ -10,14 +10,34 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import Any, Protocol
 
 from app.modules.programs.domain.entities import Program
 from app.modules.programs.domain.values import (
+    ApplicationConsentDecisionStatus,
     ApplicationStatus,
     GuardianRelationship,
     Pathway,
 )
+
+
+@dataclass(frozen=True)
+class SubmissionDocumentAcceptance:
+    """Explicit legal document version acceptance supplied with an application."""
+
+    document_version_id: uuid.UUID | None = None
+    document_slug: str | None = None
+    acceptance_context: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class SubmissionConsentDecision:
+    """Explicit purpose-bound consent decision supplied with an application."""
+
+    purpose_code: str
+    document_version_id: uuid.UUID
+    status: ApplicationConsentDecisionStatus
+    audit_metadata: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -52,6 +72,10 @@ class ApplicationSubmission:
     notes: str | None
     declaration_version: int
     reference: str
+    document_acceptances: tuple[SubmissionDocumentAcceptance, ...] = ()
+    consent_decisions: tuple[SubmissionConsentDecision, ...] = ()
+    signer_ip_hash: str | None = None
+    signer_user_agent_summary: str | None = None
 
 
 @dataclass(frozen=True)

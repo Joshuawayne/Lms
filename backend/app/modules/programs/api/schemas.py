@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.modules.programs.domain.entities import Program
 from app.modules.programs.domain.values import (
+    ApplicationConsentDecisionStatus,
     ApplicationStatus,
     GuardianRelationship,
     Pathway,
@@ -103,6 +104,54 @@ class ProgramListResponse(BaseModel):
     total_pages: int
 
 
+class ApplicationDocumentAcceptanceInput(BaseModel):
+    """Explicit legal document version acceptance supplied with an application."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_version_id: uuid.UUID | None = Field(
+        None,
+        description="UUID of the published legal document version accepted by the applicant.",
+    )
+    document_slug: str | None = Field(
+        None,
+        min_length=1,
+        max_length=80,
+        pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$",
+        description="Optional legal document slug for server-side binding validation.",
+    )
+    acceptance_context: dict[str, str | int | bool | None] | None = Field(
+        None,
+        description="Optional structured acceptance context metadata.",
+    )
+
+
+class ApplicationConsentDecisionInput(BaseModel):
+    """Explicit purpose-specific consent decision supplied with an application."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    purpose_code: str = Field(
+        ...,
+        min_length=1,
+        max_length=50,
+        pattern=r"^[a-z0-9_]{1,50}$",
+        description="Active consent purpose code (e.g. 'photo_publication').",
+    )
+    document_version_id: uuid.UUID = Field(
+        ...,
+        description="Published legal document version UUID covering the consent purpose.",
+    )
+    status: ApplicationConsentDecisionStatus = Field(
+        ...,
+        description="Explicit consent decision ('granted' or 'denied').",
+    )
+    audit_metadata: dict[str, str | int | bool | None] | None = Field(
+        None,
+        description="Optional structured consent decision metadata.",
+    )
+
+
 class SubmitApplicationRequest(BaseModel):
     """Applicant payload for submitting an enrolment application.
 
@@ -170,6 +219,20 @@ class SubmitApplicationRequest(BaseModel):
         strict=True,
         gt=0,
         description="Positive version number of the declaration text agreed to.",
+    )
+    document_acceptances: list[ApplicationDocumentAcceptanceInput] = Field(
+        default_factory=list,
+        max_length=20,
+        description=(
+            "Optional explicit legal document acceptances recorded in the same transaction."
+        ),
+    )
+    consent_decisions: list[ApplicationConsentDecisionInput] = Field(
+        default_factory=list,
+        max_length=20,
+        description=(
+            "Optional explicit purpose-specific consent decisions recorded in the same transaction."
+        ),
     )
 
     @field_validator("guardian_name", "learner_name", mode="after")

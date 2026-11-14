@@ -1,6 +1,6 @@
 # Jjenga Code backend
 
-FastAPI owns the LMS application rules and APIs. Supabase provides PostgreSQL only.
+FastAPI owns the LMS application rules, server-managed sessions, and APIs. Supabase provides PostgreSQL and Supabase Auth (Storage and Edge Functions are not selected).
 
 ## Windows setup
 
@@ -29,20 +29,31 @@ https://www.psycopg.org/psycopg3/docs/advanced/async.html
 Readiness returns HTTP 503 until database connectivity is configured. Liveness does
 not claim that the database or LMS workflows are ready.
 
-## Supabase database connection
+## Supabase database and portal authentication setup
 
-Put your PostgreSQL connection URL in `LMS_DATABASE_URL` in `backend/.env`. Use the
-session pooler for an IPv4 development environment, or a direct connection where IPv6
-is available. Download the database CA certificate from your Supabase project and
-set `LMS_DATABASE_SSLROOTCERT` to its local path. Connections verify the CA and hostname.
-Encode special password characters in the URL. Never put this URL in Nuxt public
-configuration. No Supabase JavaScript client, Auth, Storage, or Edge Functions are configured.
+Put your public PostgreSQL connection URL (`lms_fastapi` login) in `LMS_DATABASE_URL` in `backend/.env`, and your portal PostgreSQL connection URL (`lms_portal_fastapi` login) in `LMS_PORTAL_DATABASE_URL`. Use the session pooler for an IPv4 development environment, or a direct connection where IPv6 is available. Download the database CA certificate from your Supabase project and set `LMS_DATABASE_SSLROOTCERT` to its local path. Connections verify the CA and hostname. Encode special password characters in the URL. Never put database URLs, encryption keys, or secret keys in Nuxt public configuration.
 
-The probe executes only `SELECT 1`. It never creates tables or applies migrations.
-Schema design, the runtime database role, RLS execution context, and real database
-integration tests remain future work. Do not deploy application queries using a
-privileged migration/owner account. A server connection does not automatically get
-the identity represented by `auth.uid()`.
+For the portal authentication slice (ADR 0003), configure in `backend/.env`:
+
+- `LMS_PORTAL_DATABASE_URL` — PostgreSQL URL for `lms_portal_fastapi` (`IN ROLE lms_portal`)
+- `LMS_PUBLIC_APP_URL` — e.g. `http://127.0.0.1:3000`
+- `LMS_SUPABASE_URL` — `https://<project-ref>.supabase.co`
+- `LMS_SUPABASE_PUBLISHABLE_KEY` — Supabase publishable key (`sb_publishable_...`)
+- `LMS_SUPABASE_SECRET_KEY` — Supabase secret key (`sb_secret_...`), used only by the operator bootstrap CLI
+- `LMS_AUTH_TOKEN_ENCRYPTION_KEY` — 32-byte URL-safe base64 Fernet key used to encrypt retained provider tokens at rest
+
+Operator helper commands (never print secret values):
+
+```powershell
+# 1. Generate and save LMS_AUTH_TOKEN_ENCRYPTION_KEY if missing:
+uv run --project backend python scripts/auth_tools.py generate-encryption-key
+
+# 2. Verify configuration presence and database probes (values redacted):
+uv run --project backend python scripts/auth_tools.py check-config
+
+# 3. Bootstrap the first administrator account (requires LMS_MIGRATION_DATABASE_URL and LMS_SUPABASE_SECRET_KEY):
+uv run --project backend python scripts/auth_tools.py bootstrap-first-admin --supabase-user-id <UUID> --email admin@example.org --display-name "Primary Admin"
+```
 
 ## Verification
 

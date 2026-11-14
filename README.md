@@ -1,7 +1,7 @@
 # Jjenga Code Learning Management System
 
 Initial development foundation: Nuxt/Vue with Nuxt UI and Pinia, FastAPI for internal
-APIs and application rules, and Supabase PostgreSQL for the database.
+APIs, server-owned sessions, and application rules, and Supabase PostgreSQL + Supabase Auth.
 
 ## 1. Extract the project
 
@@ -91,21 +91,14 @@ npm run test:e2e
 
 ## Current implementation boundary
 
-Implemented: framework startup, health/readiness checks, safe problem responses,
-request IDs, explicit local CORS origins, a PostgreSQL connectivity adapter,
-OpenAPI export and generated frontend types, Pinia registration, Nuxt UI, testing
-and linting configuration, VS Code recommendations, and the connectivity page.
+Implemented:
+- Framework startup, health/readiness checks (`/api/v1/health/live`, `/api/v1/health/ready`), safe RFC 9457 problem responses, request IDs, and explicit CORS origins.
+- Public programs catalogue (`/api/v1/programs`, `/api/v1/programs/{slug}`), published legal documents and consent purposes (`/api/v1/documents`, `/api/v1/documents/{slug}`), and transactional consent-aware enrolment application submission (`/api/v1/programs/{slug}/applications`) with PostgreSQL RLS (`lms_api`) and idempotency keys.
+- Supabase Auth password sign-in (`POST /api/v1/auth/sign-in`), revocable FastAPI-managed opaque `HttpOnly` cookie sessions (`lms.application_sessions` via `lms_portal`), Fernet-encrypted server-side provider tokens, account approval and role checks (`GET /api/v1/me`), administrator TOTP MFA enrolment and `aal2` verification (`POST /api/v1/auth/mfa/totp/enrol`, `POST /api/v1/auth/mfa/totp/verify`), protected administrator entry (`GET /api/v1/admin/entry`, `/admin`), and scoped local/global logout (`POST /api/v1/auth/sign-out`).
+- Family foundation, guardian authority, legal document versioning, and consent backend workflows (`/api/v1/me/family`, `/api/v1/me/learners/{learner_id}`, `/api/v1/me/consents`, `/api/v1/me/document-versions/{version_id}`, `/api/v1/me/document-acceptances`, `/api/v1/me/consents/{consent_id}/withdraw`, and `/api/v1/admin/guardians*`, `/api/v1/admin/learners*`, `/api/v1/admin/guardian-learner-links*`, `/api/v1/admin/applications/{application_id}/profile-match`, `/api/v1/admin/consents`, `/api/v1/admin/document-acceptances`).
+- OpenAPI contract export (`contracts/api/v1/openapi.json`) and generated TypeScript contracts (`frontend/app/api/generated/types.ts`).
 
-The agreed business-feature directories are reserved. Future route, domain and
-service files are created as those features are implemented, rather than making
-empty application files. Authentication, authorization, enrolments, lessons,
-the activity builder, assessments, growth guidance, reports and integrations
-still require implementation. Authentication, private file storage, durable
-job delivery and production hosting providers remain undecided.
-
-Supabase is used as PostgreSQL. Database schema migrations will live only in
-`supabase/migrations`; the application must not automatically create its schema.
-The database connection URL belongs exclusively in the backend environment.
+Public visual redesign and the full application-review / account-invitation workflow remain scheduled for later milestones.
 
 See `FILE_STRUCTURE.txt` for the actual scaffold, and `docs/product` for the
 requirements and system algorithm preserved from our discussion.

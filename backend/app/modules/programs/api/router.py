@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 
 from app.api.dependencies import (
     get_application_repository,
     get_program_repository,
 )
 from app.api.problem_details import ApiProblem
+from app.modules.identity.application.commands import hash_client_identifier
 from app.modules.programs.api.schemas import (
     ApplicationReceiptResponse,
     ProgramDetailResponse,
@@ -26,12 +27,16 @@ from app.modules.programs.application.errors import (
     ApplicationsClosedError,
     DeclarationRequiredError,
     IdempotencyConflictError,
+    InvalidApplicationConsentError,
     LearnerIneligibleError,
     ProgramNotFoundError,
+    RequiredDocumentUnavailableError,
 )
 from app.modules.programs.application.ports import (
     ApplicationRepository,
     ProgramRepository,
+    SubmissionConsentDecision,
+    SubmissionDocumentAcceptance,
 )
 from app.modules.programs.application.queries import (
     GetPublishedProgramUseCase,
@@ -126,6 +131,7 @@ async def get_program(
 async def submit_application(
     slug: str,
     payload: SubmitApplicationRequest,
+    request: Request,
     response: Response,
     program_repo: Annotated[
         ProgramRepository,
@@ -137,6 +143,8 @@ async def submit_application(
     ],
 ) -> ApplicationReceiptResponse:
     """Submit an unverified enrolment application for a published program."""
+    client_host = request.client.host if request.client else "unknown"
+    raw_ua = request.headers.get("User-Agent")
     command = SubmitApplicationCommand(
         idempotency_key=payload.idempotency_key,
         program_slug=slug,
@@ -149,6 +157,25 @@ async def submit_application(
         notes=payload.notes,
         declaration_accepted=payload.declaration_accepted,
         declaration_version=payload.declaration_version,
+        document_acceptances=tuple(
+            SubmissionDocumentAcceptance(
+                document_version_id=item.document_version_id,
+                document_slug=item.document_slug,
+                acceptance_context=item.acceptance_context,
+            )
+            for item in payload.document_acceptances
+        ),
+        consent_decisions=tuple(
+            SubmissionConsentDecision(
+                purpose_code=item.purpose_code,
+                document_version_id=item.document_version_id,
+                status=item.status,
+                audit_metadata=item.audit_metadata,
+            )
+            for item in payload.consent_decisions
+        ),
+        signer_ip_hash=hash_client_identifier(client_host),
+        signer_user_agent_summary=(raw_ua.strip()[:255] if raw_ua and raw_ua.strip() else None),
     )
 
     use_case = SubmitApplicationUseCase(program_repo, application_repo)
@@ -164,6 +191,18 @@ async def submit_application(
         raise ApiProblem(
             status=status.HTTP_409_CONFLICT,
             title="Idempotency Conflict",
+            detail=err.message,
+        ) from err
+    except RequiredDocumentUnavailableError as err:
+        raise ApiProblem(
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            title="Required Legal Document Unavailable",
+            detail=err.message,
+        ) from err
+    except InvalidApplicationConsentError as err:
+        raise ApiProblem(
+            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            title="Invalid Document or Consent Binding",
             detail=err.message,
         ) from err
     except ApplicationsClosedError as err:

@@ -15,16 +15,23 @@ least-privilege grants and is subject to row-level security policies.
 
 ## Runtime role setup
 
-The migration creates an `lms_api` role (`NOINHERIT NOLOGIN`). A **login role**
-must be created per environment and granted `lms_api`:
+The migrations create two isolated `NOINHERIT NOLOGIN` roles:
+
+1. `lms_api` — public catalogue and unverified application submission (`SET ROLE lms_api;`).
+2. `lms_portal` — authenticated portal sessions, accounts, role lookups, and identity audit events (`SET ROLE lms_portal;`).
+
+Create dedicated **login roles** per environment and grant the corresponding runtime role:
 
 ```sql
+-- Public catalogue & application submission login (existing):
 CREATE ROLE lms_fastapi LOGIN PASSWORD '...' IN ROLE lms_api;
+
+-- Portal authentication & server-session login (Part B):
+CREATE ROLE lms_portal_fastapi LOGIN PASSWORD '...' IN ROLE lms_portal;
+GRANT CONNECT ON DATABASE postgres TO lms_portal_fastapi;
 ```
 
-The FastAPI application issues `SET ROLE lms_api` after connecting. This ensures
-the connection operates under the restricted grants and RLS policies defined in
-the migration, not under the login role's own privileges.
+The FastAPI application issues `SET ROLE lms_api` on public connections (`LMS_DATABASE_URL`) and `SET ROLE lms_portal` on portal connections (`LMS_PORTAL_DATABASE_URL`). This ensures each connection operates under the restricted grants and RLS policies defined in the migrations, not under the login role's own privileges.
 
 **Do not use the migration owner, `postgres`, or any superuser role as the
 FastAPI runtime connection.**
@@ -34,6 +41,9 @@ FastAPI runtime connection.**
 | Migration | Purpose |
 | --- | --- |
 | `20261028000001_programs_and_applications.sql` | Private `lms` schema, `lms_api` role, programs catalogue, enrolment applications, audit events, grants and RLS policies. |
+| `20261029000001_scope_application_receipts.sql` | Transaction-local `lms.current_request_key()` receipt scoping so `lms_api` can only read the current request's receipt. |
+| `20261102000001_identity_sessions_and_portal_access.sql` | `lms_portal` runtime role, `lms.accounts`, `lms.account_role_assignments`, `lms.application_sessions`, `lms.identity_audit_events`, `lms.auth_rate_limits`, and fail-closed RLS policies. |
+| `20261106000001_family_foundation_and_consent.sql` | Permanent guardian and learner records (`lms.guardian_profiles`, `lms.learner_profiles`), authority relationships (`lms.guardian_learner_links`, `lms.guardian_authority_checks`), admissions linking on `lms.enrolment_applications`, immutable versioned documents (`lms.legal_documents`, `lms.legal_document_versions`), processing purposes (`lms.consent_purposes`), and traceable consent evidence / withdrawals (`lms.document_acceptances`, `lms.guardian_consents`, `lms.consent_events`). |
 
 Apply migrations through the Supabase dashboard SQL editor, the Supabase CLI,
 or `psql` connected as the migration owner. Do not create parallel Alembic or
@@ -107,6 +117,4 @@ Add constraints, indexes, transactions, role grants and RLS tests alongside the
 schema. `seed.sql` is reserved for reference data shared across environments.
 Backups, restoration and retention policies need definition and verification.
 
-The scaffold does not initialize a Supabase project, run SQL or select Supabase
-Auth, Storage or Edge Functions. Configure only the PostgreSQL connection in the
-backend.
+The project selects **Supabase PostgreSQL and Supabase Auth** (see ADR `0003-supabase-auth-and-server-sessions.md`). Supabase Storage and Edge Functions are not selected. FastAPI remains the sole backend and session authority; the browser never queries PostgREST or holds Supabase tokens directly.

@@ -21,11 +21,14 @@ from typing import Any
 import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from app.modules.programs.application.errors import (
     ApplicationsClosedError,
     IdempotencyConflictError,
+    InvalidApplicationConsentError,
     ProgramServiceUnavailableError,
+    RequiredDocumentUnavailableError,
 )
 from app.modules.programs.application.ports import (
     ApplicationReplayRecord,
@@ -240,7 +243,7 @@ class PostgresApplicationRepository(ApplicationRepository):
             "  AND p.applications_enabled = true "
             "  AND (p.applications_open_at IS NULL OR now() >= p.applications_open_at) "
             "  AND (p.applications_close_at IS NULL OR now() < p.applications_close_at) "
-            "ON CONFLICT (idempotency_key) DO NOTHING "
+            "ON CONFLICT DO NOTHING "
             f"RETURNING {_RECEIPT_COLUMNS}"
         )
         params = {
@@ -263,6 +266,7 @@ class PostgresApplicationRepository(ApplicationRepository):
         if row is not None:
             record = _row_to_replay_record(row)
             await self._record_submitted_event(cur, record.id)
+            await self._record_submission_evidence(cur, record.id, submission)
             return SubmissionResult(record=record, is_new=True)
 
         # Concurrency race or program not accepting applications: look for an existing row
@@ -291,6 +295,180 @@ class PostgresApplicationRepository(ApplicationRepository):
             ") VALUES (%(application_id)s, 'submitted', NULL, NULL)",
             {"application_id": application_id},
         )
+
+    async def _record_submission_evidence(
+        self,
+        cur: psycopg.AsyncCursor[dict[str, Any]],
+        application_id: uuid.UUID,
+        submission: ApplicationSubmission,
+    ) -> None:
+        """Persist explicitly supplied document acceptances and consent decisions atomically."""
+        if not submission.document_acceptances and not submission.consent_decisions:
+            return
+
+        for acc in submission.document_acceptances:
+            if acc.document_slug:
+                await cur.execute(
+                    "SELECT id, slug, is_required FROM lms.legal_documents WHERE slug = %(slug)s",
+                    {"slug": acc.document_slug.strip()},
+                )
+                doc_row = await cur.fetchone()
+                if doc_row is None:
+                    raise InvalidApplicationConsentError(
+                        f"Legal document '{acc.document_slug}' does not exist."
+                    )
+                await cur.execute(
+                    "SELECT count(*) AS cnt FROM lms.legal_document_versions "
+                    "WHERE document_id = %(doc_id)s",
+                    {"doc_id": doc_row["id"]},
+                )
+                cnt_row = await cur.fetchone()
+                if (cnt_row["cnt"] if cnt_row else 0) == 0:
+                    if doc_row["is_required"]:
+                        raise RequiredDocumentUnavailableError(str(doc_row["slug"]))
+                    raise InvalidApplicationConsentError(
+                        f"Legal document '{doc_row['slug']}' does not have an eligible "
+                        "published version."
+                    )
+
+            if acc.document_version_id is None:
+                raise InvalidApplicationConsentError(
+                    "Explicit document_version_id is required to record document acceptance."
+                )
+
+            await cur.execute(
+                "SELECT v.id, d.slug, d.is_required "
+                "FROM lms.legal_document_versions v "
+                "JOIN lms.legal_documents d ON d.id = v.document_id "
+                "WHERE v.id = %(version_id)s",
+                {"version_id": acc.document_version_id},
+            )
+            ver_row = await cur.fetchone()
+            if ver_row is None:
+                raise InvalidApplicationConsentError(
+                    f"Document version '{acc.document_version_id}' is not an eligible "
+                    "published version."
+                )
+            if acc.document_slug and ver_row["slug"] != acc.document_slug.strip():
+                raise InvalidApplicationConsentError(
+                    f"Document version '{acc.document_version_id}' does not belong to "
+                    f"document '{acc.document_slug}'."
+                )
+
+            try:
+                await cur.execute(
+                    "INSERT INTO lms.document_acceptances ("
+                    "document_version_id, application_id, signer_name, signer_email, "
+                    "signer_ip_hash, signer_user_agent_summary, acceptance_context"
+                    ") VALUES ("
+                    "%(document_version_id)s, %(application_id)s, %(signer_name)s, "
+                    "%(signer_email)s, %(signer_ip_hash)s, %(signer_user_agent_summary)s, "
+                    "%(acceptance_context)s"
+                    ")",
+                    {
+                        "document_version_id": acc.document_version_id,
+                        "application_id": application_id,
+                        "signer_name": submission.guardian_name,
+                        "signer_email": submission.guardian_email,
+                        "signer_ip_hash": submission.signer_ip_hash,
+                        "signer_user_agent_summary": submission.signer_user_agent_summary,
+                        "acceptance_context": (
+                            Jsonb(acc.acceptance_context)
+                            if acc.acceptance_context is not None
+                            else None
+                        ),
+                    },
+                )
+            except (
+                psycopg.errors.CheckViolation,
+                psycopg.errors.ForeignKeyViolation,
+                psycopg.errors.InsufficientPrivilege,
+                psycopg.errors.UniqueViolation,
+            ) as err:
+                raise InvalidApplicationConsentError(
+                    f"Document acceptance for version '{acc.document_version_id}' was rejected."
+                ) from err
+
+        for dec in submission.consent_decisions:
+            await cur.execute(
+                "SELECT p.id, p.code, p.document_id, d.slug AS document_slug, "
+                "d.is_required AS document_is_required "
+                "FROM lms.consent_purposes p "
+                "JOIN lms.legal_documents d ON d.id = p.document_id "
+                "WHERE p.code = %(code)s",
+                {"code": dec.purpose_code.strip()},
+            )
+            purpose_row = await cur.fetchone()
+            if purpose_row is None:
+                raise InvalidApplicationConsentError(
+                    f"Consent purpose '{dec.purpose_code}' is not active or does not exist."
+                )
+
+            await cur.execute(
+                "SELECT count(*) AS cnt FROM lms.legal_document_versions "
+                "WHERE document_id = %(doc_id)s",
+                {"doc_id": purpose_row["document_id"]},
+            )
+            pub_cnt_row = await cur.fetchone()
+            if (pub_cnt_row["cnt"] if pub_cnt_row else 0) == 0:
+                if purpose_row["document_is_required"]:
+                    raise RequiredDocumentUnavailableError(str(purpose_row["document_slug"]))
+                raise InvalidApplicationConsentError(
+                    f"Legal document '{purpose_row['document_slug']}' covering purpose "
+                    f"'{dec.purpose_code}' has no eligible published version."
+                )
+
+            await cur.execute(
+                "SELECT id, document_id FROM lms.legal_document_versions WHERE id = %(version_id)s",
+                {"version_id": dec.document_version_id},
+            )
+            ver_row = await cur.fetchone()
+            if ver_row is None:
+                raise InvalidApplicationConsentError(
+                    f"Document version '{dec.document_version_id}' is not an eligible "
+                    "published version."
+                )
+            if ver_row["document_id"] != purpose_row["document_id"]:
+                raise InvalidApplicationConsentError(
+                    f"Document version '{dec.document_version_id}' does not match the legal "
+                    f"document covering purpose '{dec.purpose_code}'."
+                )
+
+            try:
+                await cur.execute(
+                    "INSERT INTO lms.guardian_consents ("
+                    "purpose_id, document_version_id, application_id, status, "
+                    "signer_name, signer_email, signer_ip_hash, signer_user_agent_summary, "
+                    "audit_metadata"
+                    ") VALUES ("
+                    "%(purpose_id)s, %(document_version_id)s, %(application_id)s, "
+                    "%(status)s::lms.consent_decision_status, %(signer_name)s, "
+                    "%(signer_email)s, %(signer_ip_hash)s, %(signer_user_agent_summary)s, "
+                    "%(audit_metadata)s"
+                    ")",
+                    {
+                        "purpose_id": purpose_row["id"],
+                        "document_version_id": dec.document_version_id,
+                        "application_id": application_id,
+                        "status": dec.status.value,
+                        "signer_name": submission.guardian_name,
+                        "signer_email": submission.guardian_email,
+                        "signer_ip_hash": submission.signer_ip_hash,
+                        "signer_user_agent_summary": submission.signer_user_agent_summary,
+                        "audit_metadata": (
+                            Jsonb(dec.audit_metadata) if dec.audit_metadata is not None else None
+                        ),
+                    },
+                )
+            except (
+                psycopg.errors.CheckViolation,
+                psycopg.errors.ForeignKeyViolation,
+                psycopg.errors.InsufficientPrivilege,
+                psycopg.errors.UniqueViolation,
+            ) as err:
+                raise InvalidApplicationConsentError(
+                    f"Consent decision for purpose '{dec.purpose_code}' was rejected."
+                ) from err
 
     @staticmethod
     async def _select_receipt(

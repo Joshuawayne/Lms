@@ -67,3 +67,21 @@ class DeclarationRequiredError(ProgramError):
             f"The applicant declaration must be accepted (version {expected_version})."
         )
         self.expected_version = expected_version
+
+
+class RequiredDocumentUnavailableError(ProgramError):
+    """Raised when a required legal document has no eligible published version."""
+
+    def __init__(self, document_slug: str) -> None:
+        super().__init__(
+            f"Required legal document '{document_slug}' does not currently have an "
+            "eligible published version available for acceptance."
+        )
+        self.document_slug = document_slug
+
+
+class InvalidApplicationConsentError(ProgramError):
+    """Raised when supplied application document acceptances or consent decisions are invalid."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)

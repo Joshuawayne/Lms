@@ -14,8 +14,14 @@ from app.modules.programs.application.errors import (
     ApplicationsClosedError,
     DeclarationRequiredError,
     IdempotencyConflictError,
+    InvalidApplicationConsentError,
     LearnerIneligibleError,
     ProgramNotFoundError,
+    RequiredDocumentUnavailableError,
+)
+from app.modules.programs.application.ports import (
+    SubmissionConsentDecision,
+    SubmissionDocumentAcceptance,
 )
 from app.modules.programs.application.queries import (
     GetPublishedProgramUseCase,
@@ -24,12 +30,14 @@ from app.modules.programs.application.queries import (
 )
 from app.modules.programs.domain.entities import Program
 from app.modules.programs.domain.values import (
+    ApplicationConsentDecisionStatus,
     GuardianRelationship,
     Pathway,
     ProgramDelivery,
     ProgramStatus,
 )
 from app.modules.programs.infrastructure.in_memory import (
+    DEFAULT_DECLARATION_VERSION_ID,
     InMemoryApplicationRepository,
     InMemoryProgramRepository,
 )
@@ -350,3 +358,146 @@ def test_submit_application_applications_closed() -> None:
     closed_coro = use_case.execute(closed_cmd)
     with pytest.raises(ApplicationsClosedError):
         asyncio.run(closed_coro)
+
+
+def test_submit_application_with_explicit_acceptances_and_consents() -> None:
+    prog = _sample_program("holiday-robotics")
+    prog_repo = InMemoryProgramRepository([prog])
+    app_repo = InMemoryApplicationRepository(program_repo=prog_repo)
+    use_case = SubmitApplicationUseCase(prog_repo, app_repo)
+    idempotency_key = uuid4()
+
+    cmd = SubmitApplicationCommand(
+        idempotency_key=idempotency_key,
+        program_slug="holiday-robotics",
+        guardian_name="Grace Hopper",
+        guardian_email="grace@example.com",
+        guardian_phone="+254712345678",
+        guardian_relationship=GuardianRelationship.PARENT,
+        learner_name="Ada Lovelace",
+        learner_age_years=12,
+        notes="Robotics camp",
+        declaration_accepted=True,
+        document_acceptances=(
+            SubmissionDocumentAcceptance(
+                document_version_id=DEFAULT_DECLARATION_VERSION_ID,
+                document_slug="learner-enrolment-declaration",
+                acceptance_context={"channel": "web_application"},
+            ),
+        ),
+        consent_decisions=(
+            SubmissionConsentDecision(
+                purpose_code="app_processing",
+                document_version_id=DEFAULT_DECLARATION_VERSION_ID,
+                status=ApplicationConsentDecisionStatus.GRANTED,
+            ),
+            SubmissionConsentDecision(
+                purpose_code="learning_feedback",
+                document_version_id=DEFAULT_DECLARATION_VERSION_ID,
+                status=ApplicationConsentDecisionStatus.DENIED,
+            ),
+        ),
+    )
+
+    result = asyncio.run(use_case.execute(cmd))
+    assert result.is_retry is False
+    assert len(app_repo._document_acceptances) == 1
+    assert len(app_repo._guardian_consents) == 2
+
+    # Replay with identical acceptances and consents returns original receipt without duplicates
+    replay = asyncio.run(use_case.execute(cmd))
+    assert replay.is_retry is True
+    assert replay.record.id == result.record.id
+    assert len(app_repo._document_acceptances) == 1
+    assert len(app_repo._guardian_consents) == 2
+
+    # Replay with altered consent status under same idempotency_key raises IdempotencyConflictError
+    altered_cmd = SubmitApplicationCommand(
+        idempotency_key=idempotency_key,
+        program_slug="holiday-robotics",
+        guardian_name="Grace Hopper",
+        guardian_email="grace@example.com",
+        guardian_phone="+254712345678",
+        guardian_relationship=GuardianRelationship.PARENT,
+        learner_name="Ada Lovelace",
+        learner_age_years=12,
+        notes="Robotics camp",
+        declaration_accepted=True,
+        document_acceptances=cmd.document_acceptances,
+        consent_decisions=(
+            SubmissionConsentDecision(
+                purpose_code="app_processing",
+                document_version_id=DEFAULT_DECLARATION_VERSION_ID,
+                status=ApplicationConsentDecisionStatus.GRANTED,
+            ),
+            SubmissionConsentDecision(
+                purpose_code="learning_feedback",
+                document_version_id=DEFAULT_DECLARATION_VERSION_ID,
+                status=ApplicationConsentDecisionStatus.GRANTED,
+            ),
+        ),
+    )
+    with pytest.raises(IdempotencyConflictError):
+        asyncio.run(use_case.execute(altered_cmd))
+
+
+def test_submit_application_rolls_back_on_unavailable_required_document_or_invalid_consent() -> (
+    None
+):
+    prog = _sample_program("holiday-robotics")
+    prog_repo = InMemoryProgramRepository([prog])
+    app_repo = InMemoryApplicationRepository(program_repo=prog_repo)
+    use_case = SubmitApplicationUseCase(prog_repo, app_repo)
+
+    # 1. Required document ('terms-of-service') has no active published version -> 503 error
+    unavailable_cmd = SubmitApplicationCommand(
+        idempotency_key=uuid4(),
+        program_slug="holiday-robotics",
+        guardian_name="Grace Hopper",
+        guardian_email="grace@example.com",
+        guardian_phone=None,
+        guardian_relationship=GuardianRelationship.PARENT,
+        learner_name="Ada Lovelace",
+        learner_age_years=12,
+        notes=None,
+        declaration_accepted=True,
+        document_acceptances=(
+            SubmissionDocumentAcceptance(
+                document_version_id=DEFAULT_DECLARATION_VERSION_ID,
+                document_slug="terms-of-service",
+            ),
+        ),
+    )
+    with pytest.raises(RequiredDocumentUnavailableError):
+        asyncio.run(use_case.execute(unavailable_cmd))
+    assert len(app_repo._by_id) == 0
+    assert len(app_repo._audit_events) == 0
+
+    # 2. Duplicate purpose in same submission -> InvalidApplicationConsentError
+    dup_purpose_cmd = SubmitApplicationCommand(
+        idempotency_key=uuid4(),
+        program_slug="holiday-robotics",
+        guardian_name="Grace Hopper",
+        guardian_email="grace@example.com",
+        guardian_phone=None,
+        guardian_relationship=GuardianRelationship.PARENT,
+        learner_name="Ada Lovelace",
+        learner_age_years=12,
+        notes=None,
+        declaration_accepted=True,
+        consent_decisions=(
+            SubmissionConsentDecision(
+                purpose_code="app_processing",
+                document_version_id=DEFAULT_DECLARATION_VERSION_ID,
+                status=ApplicationConsentDecisionStatus.GRANTED,
+            ),
+            SubmissionConsentDecision(
+                purpose_code="app_processing",
+                document_version_id=DEFAULT_DECLARATION_VERSION_ID,
+                status=ApplicationConsentDecisionStatus.DENIED,
+            ),
+        ),
+    )
+    with pytest.raises(InvalidApplicationConsentError):
+        asyncio.run(use_case.execute(dup_purpose_cmd))
+    assert len(app_repo._by_id) == 0

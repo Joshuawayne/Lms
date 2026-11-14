@@ -35,6 +35,7 @@ class ExceptionHandlerMiddleware:
                 "Unhandled request failure request_id=%s error_type=%s",
                 getattr(request.state, "request_id", "unavailable"),
                 type(error).__name__,
+                exc_info=True,
             )
             if response_started:
                 raise

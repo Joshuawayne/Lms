@@ -5,11 +5,29 @@ from typing import cast
 from fastapi import Request
 
 from app.api.problem_details import ApiProblem
+from app.config import Settings
+from app.modules.identity.application.ports import (
+    AuthRateLimiterPort,
+    IdentityProviderPort,
+    IdentityRepositoryPort,
+    TokenCipherPort,
+)
+from app.modules.people.application.ports import (
+    FamilyPortalRepositoryPort,
+    PublicLegalDocumentRepositoryPort,
+)
 from app.modules.programs.application.ports import (
     ApplicationRepository,
     ProgramRepository,
 )
 from app.shared.application.database_probe import DatabaseProbe
+
+
+def get_settings(request: Request) -> Settings:
+    settings = getattr(request.app.state, "settings", None)
+    if settings is None:
+        return Settings()
+    return cast(Settings, settings)
 
 
 def get_database_probe(request: Request) -> DatabaseProbe | None:
@@ -36,3 +54,69 @@ def get_application_repository(request: Request) -> ApplicationRepository:
             detail="Application repository is not configured.",
         )
     return cast(ApplicationRepository, repo)
+
+
+def get_identity_provider(request: Request) -> IdentityProviderPort:
+    provider = getattr(request.app.state, "identity_provider", None)
+    if provider is None:
+        raise ApiProblem(
+            status=503,
+            title="Authentication Service Unavailable",
+            detail="Authentication provider is not configured.",
+        )
+    return cast(IdentityProviderPort, provider)
+
+
+def get_identity_repository(request: Request) -> IdentityRepositoryPort:
+    repo = getattr(request.app.state, "identity_repository", None)
+    if repo is None:
+        raise ApiProblem(
+            status=503,
+            title="Authentication Service Unavailable",
+            detail="Portal identity persistence is not configured.",
+        )
+    return cast(IdentityRepositoryPort, repo)
+
+
+def get_token_cipher(request: Request) -> TokenCipherPort:
+    cipher = getattr(request.app.state, "token_cipher", None)
+    if cipher is None:
+        raise ApiProblem(
+            status=503,
+            title="Authentication Service Unavailable",
+            detail="Session token encryption is not configured.",
+        )
+    return cast(TokenCipherPort, cipher)
+
+
+def get_auth_rate_limiter(request: Request) -> AuthRateLimiterPort:
+    limiter = getattr(request.app.state, "auth_rate_limiter", None)
+    if limiter is None:
+        raise ApiProblem(
+            status=503,
+            title="Authentication Service Unavailable",
+            detail="Authentication rate limiter is not configured.",
+        )
+    return cast(AuthRateLimiterPort, limiter)
+
+
+def get_public_legal_document_repository(request: Request) -> PublicLegalDocumentRepositoryPort:
+    repo = getattr(request.app.state, "public_legal_document_repository", None)
+    if repo is None:
+        raise ApiProblem(
+            status=503,
+            title="Service Unavailable",
+            detail="Legal document repository is not configured.",
+        )
+    return cast(PublicLegalDocumentRepositoryPort, repo)
+
+
+def get_family_portal_repository(request: Request) -> FamilyPortalRepositoryPort:
+    repo = getattr(request.app.state, "family_portal_repository", None)
+    if repo is None:
+        raise ApiProblem(
+            status=503,
+            title="Service Unavailable",
+            detail="Family and consent repository is not configured.",
+        )
+    return cast(FamilyPortalRepositoryPort, repo)
