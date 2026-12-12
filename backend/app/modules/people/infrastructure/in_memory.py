@@ -15,6 +15,7 @@ from typing import Any, cast
 
 from app.modules.people.application.errors import (
     AccountAttachmentTargetNotFoundError,
+    ApplicationNotFoundError,
     ConsentNotFoundError,
     DocumentVersionUnavailableError,
     FamilyConflictError,
@@ -45,6 +46,7 @@ from app.modules.people.domain.entities import (
     AdminOverviewMetrics,
     AdminProgramSummary,
     ApplicationProfileMatch,
+    ApplicationReviewDecision,
     ConsentEvent,
     ConsentPurpose,
     DocumentAcceptance,
@@ -1046,7 +1048,9 @@ class InMemoryFamilyPortalRepository(FamilyPortalRepositoryPort):
             )
 
         if new_status == GuardianAuthorityStatus.VERIFIED:
-            if (
+            # First-time verification only: omitting can_access_records must not
+            # grant learner-record access by default.
+            if link.status != GuardianAuthorityStatus.VERIFIED and (
                 data.can_access_records is None
                 or data.can_pickup is None
                 or data.can_authorize_medical is None
@@ -1109,14 +1113,22 @@ class InMemoryFamilyPortalRepository(FamilyPortalRepositoryPort):
                     else (
                         link.can_access_records
                         if link.status == GuardianAuthorityStatus.VERIFIED
-                        else True
+                        else False
                     )
                 )
             ),
             can_pickup=(
                 False
                 if new_status != GuardianAuthorityStatus.VERIFIED
-                else (data.can_pickup if data.can_pickup is not None else link.can_pickup)
+                else (
+                    data.can_pickup
+                    if data.can_pickup is not None
+                    else (
+                        link.can_pickup
+                        if link.status == GuardianAuthorityStatus.VERIFIED
+                        else False
+                    )
+                )
             ),
             can_authorize_medical=(
                 False
@@ -1124,7 +1136,11 @@ class InMemoryFamilyPortalRepository(FamilyPortalRepositoryPort):
                 else (
                     data.can_authorize_medical
                     if data.can_authorize_medical is not None
-                    else link.can_authorize_medical
+                    else (
+                        link.can_authorize_medical
+                        if link.status == GuardianAuthorityStatus.VERIFIED
+                        else False
+                    )
                 )
             ),
             verified_at=(

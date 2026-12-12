@@ -54,16 +54,11 @@ function formatDateTime(iso: string | null | undefined): string {
 </script>
 
 <template>
-  <div class="space-y-6 max-w-4xl mx-auto">
-    <!-- Header banner -->
-    <div>
-      <h1 class="text-2xl font-heading font-bold text-slate-900 tracking-tight">
-        Administrator Account & Security Posture
-      </h1>
-      <p class="text-sm text-slate-500 mt-1">
-        Review your administrative standing, active session boundaries, and multi-factor authentication assurance.
-      </p>
-    </div>
+  <AdminPageShell class="!max-w-4xl">
+    <AdminPageHeader
+      title="Administrator Account & Security"
+      description="Session boundaries, AAL2 assurance, and sign-out controls for this privileged workspace."
+    />
 
     <!-- Error Alert -->
     <div v-if="signOutError" class="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm">
@@ -259,5 +254,5 @@ function formatDateTime(iso: string | null | undefined): string {
         </div>
       </div>
     </div>
-  </div>
+  </AdminPageShell>
 </template>

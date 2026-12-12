@@ -145,19 +145,12 @@ function formatDateTime(iso: string | null | undefined): string {
 </script>
 
 <template>
-  <div class="space-y-6">
-    <!-- Header banner -->
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-      <div>
-        <h1 class="text-2xl font-heading font-bold text-slate-900 tracking-tight">
-          Consents & Legal Compliance
-        </h1>
-        <p class="text-sm text-slate-500 mt-1">
-          Cryptographically grounded audit log of institutional agreements, data protection disclosures, and parental consents.
-        </p>
-      </div>
-
-      <div class="flex items-center gap-2">
+  <AdminPageShell dense>
+    <AdminPageHeader
+      title="Consents & Legal Compliance"
+      description="Immutable consent and acceptance evidence. Guardians see only released records for verified relationships."
+    >
+      <template #actions>
         <UButton
           size="sm"
           color="neutral"
@@ -169,8 +162,8 @@ function formatDateTime(iso: string | null | undefined): string {
         >
           Refresh
         </UButton>
-      </div>
-    </div>
+      </template>
+    </AdminPageHeader>
 
     <!-- Navigation Tabs -->
     <div class="flex items-center gap-3 border-b border-slate-200 text-sm">
@@ -419,5 +412,5 @@ function formatDateTime(iso: string | null | undefined): string {
         </div>
       </div>
     </div>
-  </div>
+  </AdminPageShell>
 </template>

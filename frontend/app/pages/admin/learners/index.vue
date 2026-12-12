@@ -165,26 +165,22 @@ function formatDate(iso: string | null | undefined): string {
 </script>
 
 <template>
-  <div class="space-y-6 max-w-7xl mx-auto">
-    <!-- Page Header -->
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-      <div>
-        <h1 class="text-2xl font-heading font-bold text-slate-900 tracking-tight">
-          Learner Profiles
-        </h1>
-        <p class="text-xs text-slate-500 mt-1">
-          Registered children and adult learners, guardian authority, emergency facts, and consent audit trails.
-        </p>
-      </div>
-      <UButton
-        color="primary"
-        icon="i-lucide-plus"
-        class="bg-purple-600 hover:bg-purple-700 text-white rounded-lg shadow-sm"
-        @click="openCreateModal"
-      >
-        Register Learner
-      </UButton>
-    </div>
+  <AdminPageShell dense>
+    <AdminPageHeader
+      title="Learner Profiles"
+      description="Permanent learner identity, guardian authority, support notes, and consent trails — progress is never reduced to a single score here."
+    >
+      <template #actions>
+        <UButton
+          color="primary"
+          icon="i-lucide-plus"
+          class="bg-purple-600 hover:bg-purple-700 text-white rounded-lg shadow-sm"
+          @click="openCreateModal"
+        >
+          Register Learner
+        </UButton>
+      </template>
+    </AdminPageHeader>
 
     <!-- Filter Bar -->
     <div class="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs space-y-3">
@@ -457,5 +453,5 @@ function formatDate(iso: string | null | undefined): string {
         </form>
       </div>
     </div>
-  </div>
+  </AdminPageShell>
 </template>

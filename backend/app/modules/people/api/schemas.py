@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -18,6 +18,7 @@ from app.modules.people.domain.entities import (
     AdminOverviewMetrics,
     AdminProgramSummary,
     ApplicationProfileMatch,
+    ApplicationReviewDecision,
     ConsentEvent,
     ConsentPurpose,
     DocumentAcceptance,
@@ -849,6 +850,33 @@ class ApplicationProfileMatchResponse(BaseModel):
             application_id=entity.application_id,
             guardian_profile_id=entity.guardian_profile_id,
             learner_profile_id=entity.learner_profile_id,
+            admitted_at=entity.admitted_at,
+        )
+
+
+class RecordApplicationReviewDecisionRequest(BaseModel):
+    """Human review of an enrolment application. Does not create an enrolment."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["under_review", "approved", "rejected", "withdrawn"]
+    expected_status: Literal["submitted", "under_review", "approved", "rejected", "withdrawn"]
+    decision_notes: str = Field(..., min_length=5, max_length=1000)
+
+
+class ApplicationReviewDecisionResponse(BaseModel):
+    """Recorded admissions decision. creates_enrolment stays false until a later enrolment workflow."""
+
+    application_id: uuid.UUID
+    status: str
+    admitted_at: datetime | None = None
+    creates_enrolment: Literal[False] = False
+
+    @classmethod
+    def from_domain(cls, entity: ApplicationReviewDecision) -> ApplicationReviewDecisionResponse:
+        return cls(
+            application_id=entity.application_id,
+            status=entity.status,
             admitted_at=entity.admitted_at,
         )
 

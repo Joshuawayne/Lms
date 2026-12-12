@@ -75,6 +75,18 @@ All imagery is tracked via `docs/evidence/images/provenance.json` and verified w
 
 ## 4. Catalogue & Enrolment Application Flow
 
+### 4.0 Featured program facts (homepage)
+
+The homepage loads a configured featured program slug from the public API and
+renders only returned fields: title, `starts_on` / `ends_on`, age eligibility,
+and application availability. Missing or unpublished records show an honest
+unavailable state and a catalogue link — never permanent “applications are open”
+copy or invented ages.
+
+**Model gap:** `lms.programs` has no verified daily schedule or venue columns.
+Do not invent hours, seats, fees, or venue names in parent-facing copy until a
+smallest compatible contract/migration adds those fields.
+
 ### 4.1 Two-Way Catalogue Synchronization (`programs/index.vue`)
 - Immediate reactive synchronization between component state (`selectedPathway`, `currentPage`) and URL query parameters (`pathway`, `page`).
 - Full support for browser back/forward history navigation and deep-linking from marketing campaigns.

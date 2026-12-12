@@ -97,8 +97,9 @@ h1, h2, h3, h4, h5, h6 {
 .jc-btn:disabled, .jc-btn[aria-disabled="true"] {
   opacity: 0.55; cursor: not-allowed; transform: none; box-shadow: 2px 2px 0 var(--jc-edge);
 }
-.jc-btn-primary { background: var(--color-yellow-400); }
-.jc-btn-primary:hover { background: var(--color-yellow-300); }
+/* Primary CTA uses poster purple (#8C2ACA via --color-purple-500). Yellow stays on labels/badges. */
+.jc-btn-primary { background: var(--color-purple-500); color: #fff; }
+.jc-btn-primary:hover { background: var(--color-purple-600); }
 .jc-btn-purple { background: var(--color-purple-500); color: #fff; }
 .jc-btn-purple:hover { background: var(--color-purple-600); }
 .jc-btn-secondary { background: #fff; }

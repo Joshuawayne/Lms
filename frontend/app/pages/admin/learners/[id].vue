@@ -275,7 +275,7 @@ function formatDate(iso: string | null | undefined): string {
 </script>
 
 <template>
-  <div class="space-y-6 max-w-6xl mx-auto">
+  <AdminPageShell dense>
     <!-- Breadcrumb back link -->
     <div class="flex items-center gap-2 text-xs">
       <NuxtLink to="/admin/learners" class="text-purple-600 hover:text-purple-700 font-semibold flex items-center gap-1">
@@ -767,5 +767,5 @@ function formatDate(iso: string | null | undefined): string {
         </form>
       </div>
     </div>
-  </div>
+  </AdminPageShell>
 </template>

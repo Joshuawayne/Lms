@@ -124,19 +124,12 @@ function formatPathway(p: string): string {
 </script>
 
 <template>
-  <div class="space-y-6">
-    <!-- Header banner -->
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-      <div>
-        <h1 class="text-2xl font-heading font-bold text-slate-900 tracking-tight">
-          Program Catalogue
-        </h1>
-        <p class="text-sm text-slate-500 mt-1">
-          Active pathways, cohorts, application deadlines, and enrolment capacity.
-        </p>
-      </div>
-
-      <div class="flex items-center gap-2">
+  <AdminPageShell dense>
+    <AdminPageHeader
+      title="Program Catalogue"
+      description="School-term, Saturday club, and holiday pathways share one learner history. Availability and ages come from published records only."
+    >
+      <template #actions>
         <UButton
           size="sm"
           color="neutral"
@@ -148,8 +141,8 @@ function formatPathway(p: string): string {
         >
           Refresh
         </UButton>
-      </div>
-    </div>
+      </template>
+    </AdminPageHeader>
 
     <!-- Filter & Search Toolbar -->
     <div class="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
@@ -315,5 +308,5 @@ function formatPathway(p: string): string {
         </UButton>
       </div>
     </div>
-  </div>
+  </AdminPageShell>
 </template>

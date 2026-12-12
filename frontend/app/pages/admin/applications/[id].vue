@@ -130,7 +130,7 @@ function formatDateTime(iso: string | null | undefined): string {
 </script>
 
 <template>
-  <div class="space-y-6 max-w-6xl mx-auto">
+  <AdminPageShell dense>
     <!-- Breadcrumb back link -->
     <div class="flex items-center gap-2 text-xs">
       <NuxtLink to="/admin/applications" class="text-purple-600 hover:text-purple-700 font-semibold flex items-center gap-1">
@@ -151,6 +151,9 @@ function formatDateTime(iso: string | null | undefined): string {
 
     <!-- Application Detail Content -->
     <div v-else-if="application" class="space-y-6">
+      <p class="text-xs text-slate-600 leading-relaxed rounded-xl border border-purple-100 bg-purple-50/70 px-4 py-3">
+        Review this snapshot as evidence, not a ranking. Placement stays a human decision. A receipt confirms the application was recorded; it does not reserve a seat or imply a character score.
+      </p>
       <!-- Profile Header Banner -->
       <div class="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div class="space-y-1">
@@ -477,5 +480,5 @@ function formatDateTime(iso: string | null | undefined): string {
         </form>
       </div>
     </div>
-  </div>
+  </AdminPageShell>
 </template>

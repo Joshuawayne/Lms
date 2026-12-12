@@ -112,19 +112,12 @@ function formatDateTime(iso: string | null | undefined): string {
 </script>
 
 <template>
-  <div class="space-y-6">
-    <!-- Header banner -->
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-      <div>
-        <h1 class="text-2xl font-heading font-bold text-slate-900 tracking-tight">
-          Application Inbox
-        </h1>
-        <p class="text-sm text-slate-500 mt-1">
-          Review candidate admissions, examine submitted declarations, and match to family records.
-        </p>
-      </div>
-
-      <div class="flex items-center gap-2">
+  <AdminPageShell dense>
+    <AdminPageHeader
+      title="Application Inbox"
+      description="Review admissions with human judgment: match families carefully, keep evidence domains separate, and never treat a receipt as a guaranteed seat."
+    >
+      <template #actions>
         <UButton
           size="sm"
           color="neutral"
@@ -136,8 +129,8 @@ function formatDateTime(iso: string | null | undefined): string {
         >
           Refresh
         </UButton>
-      </div>
-    </div>
+      </template>
+    </AdminPageHeader>
 
     <!-- Filter & Search Toolbar -->
     <div class="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
@@ -298,5 +291,5 @@ function formatDateTime(iso: string | null | undefined): string {
         </div>
       </div>
     </div>
-  </div>
+  </AdminPageShell>
 </template>

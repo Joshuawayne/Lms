@@ -49,6 +49,7 @@ from app.modules.people.api.schemas import (
     AdminOverviewMetricsResponse,
     AdminProgramSummaryResponse,
     ApplicationProfileMatchResponse,
+    ApplicationReviewDecisionResponse,
     AttachAccountRequest,
     AuthorizedDocumentVersionResponse,
     CreateGuardianProfileRequest,
@@ -75,6 +76,7 @@ from app.modules.people.api.schemas import (
     PortalFamilyContextResponse,
     PublishedLegalDocumentListResponse,
     PublishedLegalDocumentResponse,
+    RecordApplicationReviewDecisionRequest,
     RecordGuardianAuthorityDecisionRequest,
     RecordPortalConsentDecisionRequest,
     RecordPortalDocumentAcceptanceRequest,
@@ -89,6 +91,7 @@ from app.modules.people.application.commands import (
     CreateLearnerProfileUseCase,
     CreatePendingGuardianLearnerLinkUseCase,
     MatchApplicationToProfilesUseCase,
+    RecordApplicationReviewDecisionUseCase,
     RecordGuardianAuthorityDecisionUseCase,
     RecordPortalConsentDecisionUseCase,
     RecordPortalDocumentAcceptanceUseCase,
@@ -1107,6 +1110,41 @@ async def match_admin_application_to_profiles(
             matching_notes=payload.matching_notes,
         )
     return ApplicationProfileMatchResponse.from_domain(match)
+
+
+@admin_people_router.post(
+    "/applications/{application_id}/review-decision",
+    operation_id="recordAdminApplicationReviewDecision",
+    summary="Record a human admissions decision without creating an enrolment",
+)
+async def record_admin_application_review_decision(
+    application_id: uuid.UUID,
+    payload: RecordApplicationReviewDecisionRequest,
+    request: Request,
+    response: Response,
+    settings: Annotated[Settings, Depends(get_settings)],
+    current: Annotated[AuthenticatedSessionResult, Depends(_resolve_authenticated_session)],
+    repository: Annotated[FamilyPortalRepositoryPort, Depends(get_family_portal_repository)],
+) -> ApplicationReviewDecisionResponse:
+    """Move an application through review. Approval stamps admitted_at and does not enrol the learner."""
+    scope = _authorize_portal_scope(
+        request,
+        response,
+        settings,
+        current,
+        required_capabilities=("admin:applications:match",),
+        require_csrf=True,
+    )
+    use_case = RecordApplicationReviewDecisionUseCase(repository)
+    with _people_errors_as_problem():
+        decision = await use_case.execute(
+            scope,
+            application_id=application_id,
+            decision=payload.decision,
+            expected_status=payload.expected_status,
+            decision_notes=payload.decision_notes,
+        )
+    return ApplicationReviewDecisionResponse.from_domain(decision)
 
 
 @admin_people_router.get(

@@ -132,7 +132,9 @@ flowchart TD
 - **`Enrolments`**: Strictly reserved for active course enrolment table records, avoiding conflation with applicant counts.
 
 ### Hosted Migration Status
-- Migration `supabase/migrations/20261106000001_family_foundation_and_consent.sql` remains **UNAPPLIED** to hosted Supabase.
+- Do **not** apply `20261102000001_identity_sessions_and_portal_access.sql` to hosted Supabase: accounts/sessions for admin login are already present.
+- Migration `supabase/migrations/20261106000001_family_foundation_and_consent.sql` remains **UNAPPLIED** to hosted Supabase (pending; local-test only until an explicit apply decision).
+- Hardening retained in the pending file before any future hosted apply: first-time guardian verification fails closed when permission choices are omitted; portal mutation receipts stay unique on `(account_id, idempotency_key)` only (not a global retry-key unique).
 - Development and verification run cleanly against the isolated PostgreSQL test cluster at `127.0.0.1:5433` (`.local_pg`, `lms_test`).
 
 ### Administrator Security & Settings (`/admin/account`)
@@ -144,14 +146,14 @@ flowchart TD
 ## 5. Backend Quality & Verification Evidence
 
 ### Receipt Isolation Across Distinct Accounts
-- In `supabase/migrations/20261106000001_family_foundation_and_consent.sql`, `lms.portal_mutation_receipts` is keyed by `PRIMARY KEY (account_id, idempotency_key)`.
+- In `supabase/migrations/20261106000001_family_foundation_and_consent.sql`, `lms.portal_mutation_receipts` is keyed by `PRIMARY KEY (account_id, idempotency_key)` only — never a globally unique retry key — so RLS account filtering and uniqueness stay aligned.
 - Verified in `test_mutation_idempotency_conflicts_and_concurrent_precondition_failures`:
   - Administrator 1 and Administrator 2 submit distinct mutations using the identical UUIDv4 idempotency key.
   - Both requests succeed with `201 Created` returning distinct resource IDs.
   - Replays by Administrator 1 return Administrator 1's entity; replays by Administrator 2 return Administrator 2's entity, proving complete account-scoped receipt isolation.
 
 ### Explicit Authority Decision Permissions
-- In SQL: `lms.record_guardian_authority_decision` asserts that when `p_decision = 'verified'`, `p_can_access_records`, `p_can_pickup`, and `p_can_authorize_medical` must all be non-null, raising `CheckViolation` (`23514`).
+- In SQL: `lms.record_guardian_authority_decision` asserts that the first transition into `verified` requires non-null `p_can_access_records`, `p_can_pickup`, and `p_can_authorize_medical`, raising `CheckViolation` (`23514`). Omitted choices fail closed (`can_access_records` defaults deny, never grant).
 - In API: Pydantic model validation on `RecordAuthorityDecisionCommand` and `RecordAuthorityDecisionRequest` asserts that when `decision == AuthorityCheckDecision.VERIFIED`, all three boolean permission fields must be non-null, rejecting missing fields with `422 Unprocessable Content`.
 - Verified in `test_guardian_link_audit_enforcement_and_decision_recording` (SQL `23514` check) and `test_admin_and_parent_portal_end_to_end_family_authority_and_consent_workflows` (API `422` check).
 

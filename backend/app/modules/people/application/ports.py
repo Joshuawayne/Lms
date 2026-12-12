@@ -14,6 +14,7 @@ from app.modules.people.domain.entities import (
     AdminOverviewMetrics,
     AdminProgramSummary,
     ApplicationProfileMatch,
+    ApplicationReviewDecision,
     DocumentAcceptance,
     GuardianAuthorityCheck,
     GuardianConsent,
@@ -295,6 +296,16 @@ class FamilyPortalRepositoryPort(Protocol):
         learner_profile_id: uuid.UUID,
         matching_notes: str,
     ) -> ApplicationProfileMatch: ...
+
+    async def record_application_review_decision(
+        self,
+        scope: PortalTxScope,
+        *,
+        application_id: uuid.UUID,
+        decision: str,
+        expected_status: str,
+        decision_notes: str,
+    ) -> ApplicationReviewDecision: ...
 
     async def list_admin_consents(
         self,

@@ -293,6 +293,15 @@ class ApplicationProfileMatch:
 
 
 @dataclass(frozen=True)
+class ApplicationReviewDecision:
+    """Human admissions decision. Approval records placement intent and does not create an enrolment."""
+
+    application_id: uuid.UUID
+    status: str
+    admitted_at: datetime | None = None
+
+
+@dataclass(frozen=True)
 class AdminApplicationSummary:
     """Summary record of an enrolment application for the administrator inbox."""
 

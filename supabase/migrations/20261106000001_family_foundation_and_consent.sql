@@ -585,6 +585,10 @@ CREATE INDEX consent_events_consent_idx ON lms.consent_events (consent_id);
 CREATE INDEX consent_events_occurred_idx ON lms.consent_events (occurred_at);
 
 -- ─── portal mutation receipts (idempotent command receipts) ─────────────────
+-- Retry keys are account-scoped, not globally unique. The RLS policy already
+-- filters by account_id; the primary key must match that scope so two
+-- administrators can safely reuse the same client idempotency UUID without
+-- colliding. Do not add UNIQUE (idempotency_key) alone.
 CREATE TABLE lms.portal_mutation_receipts (
     idempotency_key         UUID NOT NULL,
     account_id              UUID NOT NULL REFERENCES lms.accounts (id),
@@ -1117,7 +1121,10 @@ BEGIN
             USING ERRCODE = '23514';
     END IF;
 
-    IF p_decision = 'verified' AND (
+    -- First-time verification (and any transition into verified) must receive
+    -- explicit permission choices. Omitting can_access_records must never
+    -- default to granting learner-record access.
+    IF v_new_status = 'verified' AND v_link.status IS DISTINCT FROM 'verified' AND (
         p_can_access_records IS NULL
         OR p_can_pickup IS NULL
         OR p_can_authorize_medical IS NULL
@@ -1171,16 +1178,23 @@ BEGIN
         can_access_records = CASE
             WHEN v_new_status != 'verified' OR v_target_scope = 'emergency_only' THEN false
             WHEN p_can_access_records IS NOT NULL THEN p_can_access_records
+            -- Already-verified links may keep their prior choice on later decisions
+            -- (e.g. modified). First-time verify never reaches here with NULL because
+            -- the explicit-choice guard above fails closed; default remains deny.
             WHEN v_link.status = 'verified' THEN can_access_records
-            ELSE true
+            ELSE false
         END,
         can_pickup = CASE
             WHEN v_new_status != 'verified' THEN false
-            ELSE COALESCE(p_can_pickup, can_pickup)
+            WHEN p_can_pickup IS NOT NULL THEN p_can_pickup
+            WHEN v_link.status = 'verified' THEN can_pickup
+            ELSE false
         END,
         can_authorize_medical = CASE
             WHEN v_new_status != 'verified' THEN false
-            ELSE COALESCE(p_can_authorize_medical, can_authorize_medical)
+            WHEN p_can_authorize_medical IS NOT NULL THEN p_can_authorize_medical
+            WHEN v_link.status = 'verified' THEN can_authorize_medical
+            ELSE false
         END,
         verified_at = CASE WHEN v_new_status = 'verified' THEN now() ELSE verified_at END,
         verified_by_account_id = CASE WHEN v_new_status = 'verified' THEN lms.current_account_id() ELSE verified_by_account_id END,
@@ -1389,6 +1403,112 @@ BEGIN
 
     RETURN QUERY
     SELECT p_application_id, p_guardian_profile_id, p_learner_profile_id, v_app.admitted_at;
+    RETURN;
+END;
+$$;
+
+-- Human admissions decision. Matching profiles does not approve placement, and
+-- approval does not insert a class enrolment. admitted_at is stamped only here.
+CREATE OR REPLACE FUNCTION lms.record_application_review_decision(
+    p_application_id uuid,
+    p_decision lms.application_status,
+    p_expected_status lms.application_status,
+    p_decision_notes text
+)
+RETURNS TABLE (
+    application_id uuid,
+    status lms.application_status,
+    admitted_at timestamptz
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = lms, pg_temp
+AS $$
+DECLARE
+    v_app lms.enrolment_applications%ROWTYPE;
+    v_admitted_at timestamptz;
+BEGIN
+    IF NOT lms.is_verified_administrator() THEN
+        RAISE EXCEPTION 'Unauthorized: global administrator with AAL2 assurance required.'
+            USING ERRCODE = '42501';
+    END IF;
+
+    IF p_decision_notes IS NULL OR char_length(btrim(p_decision_notes)) < 5 THEN
+        RAISE EXCEPTION 'Decision notes are required to record an application review.'
+            USING ERRCODE = '23514';
+    END IF;
+
+    IF p_decision NOT IN ('under_review', 'approved', 'rejected', 'withdrawn') THEN
+        RAISE EXCEPTION 'Review decisions must be under_review, approved, rejected, or withdrawn.'
+            USING ERRCODE = '23514';
+    END IF;
+
+    SELECT * INTO v_app
+    FROM lms.enrolment_applications
+    WHERE id = p_application_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Application % not found.', p_application_id
+            USING ERRCODE = 'P0002';
+    END IF;
+
+    IF v_app.status IS DISTINCT FROM p_expected_status THEN
+        RAISE EXCEPTION 'Application status conflict: expected %, found %.',
+            p_expected_status, v_app.status
+            USING ERRCODE = 'P0001';
+    END IF;
+
+    -- Safe replay of the same decision does not write another audit event.
+    IF v_app.status = p_decision THEN
+        RETURN QUERY
+        SELECT p_application_id, v_app.status, v_app.admitted_at;
+        RETURN;
+    END IF;
+
+    IF p_decision = 'approved' AND (
+        v_app.matched_guardian_profile_id IS NULL
+        OR v_app.matched_learner_profile_id IS NULL
+    ) THEN
+        RAISE EXCEPTION 'Approval requires matched guardian and learner profiles. Matching does not itself approve placement.'
+            USING ERRCODE = '23514';
+    END IF;
+
+    UPDATE lms.enrolment_applications
+    SET status = p_decision,
+        admitted_at = CASE
+            WHEN p_decision = 'approved' THEN COALESCE(admitted_at, now())
+            ELSE NULL
+        END,
+        admitted_by_account_id = CASE
+            WHEN p_decision = 'approved' THEN COALESCE(admitted_by_account_id, lms.current_account_id())
+            ELSE NULL
+        END
+    WHERE id = p_application_id
+    RETURNING lms.enrolment_applications.admitted_at INTO v_admitted_at;
+
+    INSERT INTO lms.application_audit_events (
+        application_id,
+        event_type,
+        actor_id,
+        detail,
+        occurred_at
+    ) VALUES (
+        p_application_id,
+        'status_changed'::lms.application_audit_event_type,
+        lms.current_account_id(),
+        jsonb_build_object(
+            'action', 'review_decision',
+            'from_status', p_expected_status,
+            'to_status', p_decision,
+            'notes', btrim(p_decision_notes),
+            'creates_enrolment', false
+        ),
+        now()
+    );
+
+    RETURN QUERY
+    SELECT p_application_id, p_decision, v_admitted_at;
     RETURN;
 END;
 $$;
@@ -1681,6 +1801,7 @@ REVOKE ALL ON FUNCTION lms.current_learner_profile_id() FROM PUBLIC;
 REVOKE ALL ON FUNCTION lms.has_verified_guardian_authority(uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION lms.record_guardian_authority_decision(uuid, lms.authority_check_decision, text, text, lms.guardian_authority_scope, boolean, boolean, boolean, timestamptz, text, jsonb, date) FROM PUBLIC;
 REVOKE ALL ON FUNCTION lms.link_application_to_profiles(uuid, uuid, uuid, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION lms.record_application_review_decision(uuid, lms.application_status, lms.application_status, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION lms.attach_account_to_guardian_profile(uuid, uuid, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION lms.attach_account_to_learner_profile(uuid, uuid, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION lms.withdraw_guardian_consent(uuid, text) FROM PUBLIC;
@@ -1702,6 +1823,7 @@ GRANT EXECUTE ON FUNCTION lms.current_learner_profile_id() TO lms_portal;
 GRANT EXECUTE ON FUNCTION lms.has_verified_guardian_authority(uuid) TO lms_portal;
 GRANT EXECUTE ON FUNCTION lms.record_guardian_authority_decision(uuid, lms.authority_check_decision, text, text, lms.guardian_authority_scope, boolean, boolean, boolean, timestamptz, text, jsonb, date) TO lms_portal;
 GRANT EXECUTE ON FUNCTION lms.link_application_to_profiles(uuid, uuid, uuid, text) TO lms_portal;
+GRANT EXECUTE ON FUNCTION lms.record_application_review_decision(uuid, lms.application_status, lms.application_status, text) TO lms_portal;
 GRANT EXECUTE ON FUNCTION lms.attach_account_to_guardian_profile(uuid, uuid, text) TO lms_portal;
 GRANT EXECUTE ON FUNCTION lms.attach_account_to_learner_profile(uuid, uuid, text) TO lms_portal;
 GRANT EXECUTE ON FUNCTION lms.withdraw_guardian_consent(uuid, text) TO lms_portal;

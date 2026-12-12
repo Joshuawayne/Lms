@@ -45,6 +45,13 @@ FastAPI runtime connection.**
 | `20261102000001_identity_sessions_and_portal_access.sql` | `lms_portal` runtime role, `lms.accounts`, `lms.account_role_assignments`, `lms.application_sessions`, `lms.identity_audit_events`, `lms.auth_rate_limits`, and fail-closed RLS policies. |
 | `20261106000001_family_foundation_and_consent.sql` | Permanent guardian and learner records (`lms.guardian_profiles`, `lms.learner_profiles`), authority relationships (`lms.guardian_learner_links`, `lms.guardian_authority_checks`), admissions linking on `lms.enrolment_applications`, immutable versioned documents (`lms.legal_documents`, `lms.legal_document_versions`), processing purposes (`lms.consent_purposes`), and traceable consent evidence / withdrawals (`lms.document_acceptances`, `lms.guardian_consents`, `lms.consent_events`). |
 
+### Hosted Supabase apply policy (current)
+
+Do **not** run these two files against the hosted Supabase project right now:
+
+- `20261102000001_identity_sessions_and_portal_access.sql` — **Skip.** Hosted already has the accounts and sessions that power the working admin login. Re-applying would conflict with live identity objects.
+- `20261106000001_family_foundation_and_consent.sql` — **Pending.** Keep developing and verifying against the isolated local test database only. Before any future hosted apply, confirm: (1) first-time guardian verification fails closed when permission choices are omitted (no default grant of `can_access_records`); (2) `lms.portal_mutation_receipts` uniqueness is `(account_id, idempotency_key)`, not a global unique retry key, so two accounts cannot collide.
+
 Apply migrations through the Supabase dashboard SQL editor, the Supabase CLI,
 or `psql` connected as the migration owner. Do not create parallel Alembic or
 ORM auto-create histories.
@@ -54,12 +61,19 @@ ORM auto-create histories.
 `seed-development.sql` inserts example programs as **draft** with applications
 disabled. It is not a migration and must not be applied in production.
 
+`seed-admin-portal-local.sql` is a **local-only** follow-on seed for administrator
+portal and public featured-program walkthroughs. It publishes the homepage camp
+slug and opens one pathway program for catalogue testing. Do **not** apply it to
+hosted Supabase.
+
 Always apply the seed script using a **maintenance or migration owner connection**,
 not the restricted FastAPI runtime connection (`lms_api` / `lms_fastapi`):
 
 ```powershell
 # Run as migration owner (has INSERT privileges on lms.programs):
 psql "$LMS_MIGRATION_DATABASE_URL" -f supabase/seed-development.sql
+# Local portal/featured-program follow-on (never hosted Supabase):
+psql "$LMS_MIGRATION_DATABASE_URL" -f supabase/seed-admin-portal-local.sql
 ```
 
 > **Note on Application Windows:**

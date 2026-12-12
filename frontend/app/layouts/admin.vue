@@ -53,15 +53,49 @@ const isGlobalAdmin = computed(() => {
   return auth.currentUser?.roles.some(r => r.role === 'administrator' && !r.program_id) ?? true
 })
 
-const navLinks = [
-  { label: 'Overview', to: '/admin', icon: 'i-lucide-layout-dashboard' },
+const navLinks: { label: string; to: string; icon: string; exact?: boolean }[] = [
+  { label: 'Overview', to: '/admin', icon: 'i-lucide-layout-dashboard', exact: true },
   { label: 'Guardians', to: '/admin/guardians', icon: 'i-lucide-users' },
   { label: 'Learners', to: '/admin/learners', icon: 'i-lucide-graduation-cap' },
   { label: 'Applications', to: '/admin/applications', icon: 'i-lucide-inbox' },
   { label: 'Programs', to: '/admin/programs', icon: 'i-lucide-book-open' },
   { label: 'Consents & Legal', to: '/admin/consents', icon: 'i-lucide-file-text' },
-  { label: 'My Account', to: '/admin/account', icon: 'i-lucide-shield-check' },
+  { label: 'My Account', to: '/admin/account', icon: 'i-lucide-shield-check', exact: true },
 ]
+
+const routeLabels: Record<string, string> = {
+  admin: 'Overview',
+  guardians: 'Guardians',
+  learners: 'Learners',
+  applications: 'Applications',
+  programs: 'Programs',
+  consents: 'Consents & Legal',
+  account: 'My Account',
+}
+
+function isNavActive(to: string, exact = false): boolean {
+  if (exact || to === '/admin') {
+    return route.path === to
+  }
+  return route.path === to || route.path.startsWith(`${to}/`)
+}
+
+const breadcrumbs = computed(() => {
+  const parts = route.path.split('/').filter(Boolean)
+  const crumbs: { label: string; to?: string }[] = []
+  let acc = ''
+  for (let i = 0; i < parts.length; i += 1) {
+    acc += `/${parts[i]}`
+    const segment = parts[i] ?? ''
+    const isLast = i === parts.length - 1
+    const isUuid = /^[0-9a-f-]{36}$/i.test(segment)
+    const label = isUuid
+      ? 'Detail'
+      : (routeLabels[segment] ?? segment.replace(/-/g, ' '))
+    crumbs.push(isLast ? { label } : { label, to: acc })
+  }
+  return crumbs
+})
 
 async function handleSignOut(scope: 'local' | 'global' = 'local') {
   signingOut.value = true
@@ -103,13 +137,13 @@ async function handleSignOut(scope: 'local' | 'global' = 'local') {
       </div>
 
       <!-- Navigation links -->
-      <nav class="flex-1 px-3 py-4 space-y-1 overflow-y-auto" aria-label="Portal Modules">
+      <nav class="flex-1 px-3 py-5 space-y-1 overflow-y-auto" aria-label="Portal Modules">
         <NuxtLink
           v-for="item in navLinks"
           :key="item.to"
           :to="item.to"
           class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-slate-300 hover:text-white hover:bg-slate-900/90 transition-colors focus-visible:outline-2 focus-visible:outline-purple-500"
-          active-class="!bg-purple-600 !text-white font-semibold shadow-sm"
+          :class="isNavActive(item.to, item.exact) ? '!bg-purple-600 !text-white font-semibold shadow-sm' : ''"
         >
           <UIcon :name="item.icon" class="w-5 h-5 shrink-0" />
           <span>{{ item.label }}</span>
@@ -184,13 +218,13 @@ async function handleSignOut(scope: 'local' | 'global' = 'local') {
           </button>
         </div>
 
-        <nav class="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+        <nav class="flex-1 px-3 py-5 space-y-1 overflow-y-auto">
           <NuxtLink
             v-for="item in navLinks"
             :key="item.to"
             :to="item.to"
             class="flex items-center gap-3 px-3 py-3 rounded-lg text-sm font-medium text-slate-300 hover:text-white hover:bg-slate-900 transition-colors"
-            active-class="!bg-purple-600 !text-white font-semibold"
+            :class="isNavActive(item.to, item.exact) ? '!bg-purple-600 !text-white font-semibold' : ''"
           >
             <UIcon :name="item.icon" class="w-5 h-5" />
             <span>{{ item.label }}</span>
@@ -215,8 +249,8 @@ async function handleSignOut(scope: 'local' | 'global' = 'local') {
     <!-- ── Main Workspace ─────────────────────────────────────────────────── -->
     <div class="flex-1 flex flex-col min-w-0">
       <!-- Top header toolbar -->
-      <header class="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between gap-4">
-        <div class="flex items-center gap-3">
+      <header class="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 lg:px-10 py-3.5 flex items-center justify-between gap-4">
+        <div class="flex items-center gap-3 min-w-0">
           <!-- Mobile Hamburger -->
           <button
             type="button"
@@ -228,14 +262,30 @@ async function handleSignOut(scope: 'local' | 'global' = 'local') {
             <UIcon name="i-lucide-menu" class="w-5 h-5" />
           </button>
 
-          <!-- Breadcrumb indicator -->
-          <div class="flex items-center gap-2 text-sm">
-            <NuxtLink to="/admin" class="text-slate-500 hover:text-purple-600 font-medium">Portal</NuxtLink>
-            <UIcon name="i-lucide-chevron-right" class="w-4 h-4 text-slate-400" />
-            <span class="font-heading font-semibold text-slate-900 capitalize">
-              {{ route.path === '/admin' ? 'Dashboard Overview' : route.path.split('/')[2] || 'Admin' }}
-            </span>
-          </div>
+          <!-- Breadcrumb trail with nested route awareness -->
+          <nav class="flex items-center gap-1.5 text-sm min-w-0 overflow-x-auto" aria-label="Breadcrumb">
+            <template v-for="(crumb, index) in breadcrumbs" :key="`${crumb.label}-${index}`">
+              <UIcon
+                v-if="index > 0"
+                name="i-lucide-chevron-right"
+                class="w-4 h-4 text-slate-300 shrink-0"
+              />
+              <NuxtLink
+                v-if="crumb.to"
+                :to="crumb.to"
+                class="text-slate-500 hover:text-purple-600 font-medium whitespace-nowrap"
+              >
+                {{ crumb.label }}
+              </NuxtLink>
+              <span
+                v-else
+                class="font-heading font-semibold text-slate-900 capitalize truncate"
+                aria-current="page"
+              >
+                {{ crumb.label }}
+              </span>
+            </template>
+          </nav>
         </div>
 
         <!-- Expiry alert & Profile shortcuts -->
@@ -269,8 +319,8 @@ async function handleSignOut(scope: 'local' | 'global' = 'local') {
         </div>
       </header>
 
-      <!-- Main Page Content -->
-      <main class="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto">
+      <!-- Main Page Content — generous padding for a professional workspace -->
+      <main class="flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-10 lg:py-10 overflow-y-auto">
         <slot />
       </main>
     </div>

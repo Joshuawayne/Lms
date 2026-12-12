@@ -106,27 +106,19 @@ function formatDateTime(iso: string | null | undefined): string {
     </div>
   </div>
 
-  <div v-else data-testid="admin-portal-ready" class="space-y-8 max-w-7xl mx-auto">
-    <!-- Welcome Header -->
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-      <div>
-        <div class="flex items-center gap-3">
-          <h1 class="text-2xl sm:text-3xl font-heading font-bold text-slate-900 tracking-tight">
-            Administrator Dashboard
-          </h1>
-          <span
-            data-testid="admin-mfa-badge"
-            class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"
-          >
-            <UIcon name="i-lucide-shield-check" class="w-3.5 h-3.5" />
-            MFA aal2 verified
-          </span>
-        </div>
-        <p class="text-sm text-slate-500 mt-1">
-          Real-time institutional metrics, admissions inbox, and family profile workflows.
-        </p>
-      </div>
-      <div class="flex items-center gap-2">
+  <AdminPageShell v-else data-testid="admin-portal-ready">
+    <AdminPageHeader
+      title="Administrator Dashboard"
+      description="Institutional metrics, admissions inbox, and family workflows — reviewed with growth evidence in mind, not rankings."
+    >
+      <template #actions>
+        <span
+          data-testid="admin-mfa-badge"
+          class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"
+        >
+          <UIcon name="i-lucide-shield-check" class="w-3.5 h-3.5" />
+          MFA aal2 verified
+        </span>
         <UButton
           data-testid="admin-sign-out-global"
           size="sm"
@@ -159,8 +151,10 @@ function formatDateTime(iso: string | null | undefined): string {
             Review Applications
           </UButton>
         </NuxtLink>
-      </div>
-    </div>
+      </template>
+    </AdminPageHeader>
+
+    <AdminGrowthPrinciples />
 
     <!-- Milestone Notice -->
     <div
@@ -169,7 +163,7 @@ function formatDateTime(iso: string | null | undefined): string {
     >
       <UIcon name="i-lucide-info" class="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
       <p>
-        {{ auth.adminEntry?.notice || 'Application review and invitation management workflows are scheduled for the next milestone.' }}
+        {{ auth.adminEntry?.notice || 'Invitation management remains scheduled; use this portal for family authority, applications, and catalogue review.' }}
       </p>
     </div>
 
@@ -485,6 +479,6 @@ function formatDateTime(iso: string | null | undefined): string {
         </div>
       </div>
     </div>
-  </div>
+  </AdminPageShell>
 </div>
 </template>

@@ -29,6 +29,40 @@ const { data: featuredCamp } = useAsyncData(
 
 const campAvailability = computed(() => (featuredCamp.value ? useApplicationAvailability(featuredCamp.value) : null))
 
+function formatProgramDate(iso: string | null | undefined): string | null {
+  if (!iso) return null
+  return new Date(iso).toLocaleDateString('en-KE', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  })
+}
+
+const featuredDateRange = computed(() => {
+  const start = formatProgramDate(featuredCamp.value?.starts_on)
+  const end = formatProgramDate(featuredCamp.value?.ends_on)
+  if (start && end) return `${start} – ${end}`
+  return start || end || null
+})
+
+const featuredAgeRange = computed(() => {
+  const min = featuredCamp.value?.min_age_years
+  const max = featuredCamp.value?.max_age_years
+  if (min != null && max != null) return `Ages ${min}–${max}`
+  if (min != null) return `Ages ${min}+`
+  if (max != null) return `Ages up to ${max}`
+  return null
+})
+
+const featuredAvailabilityLine = computed(() => {
+  if (!featuredCamp.value || !campAvailability.value) {
+    return 'Featured program details are unavailable right now.'
+  }
+  const parts = [campAvailability.value.label]
+  if (featuredAgeRange.value) parts.push(featuredAgeRange.value)
+  return parts.join(' · ')
+})
+
 useHead({
   title: 'Jjenga Code — Raise a Builder, Not Just a User',
   meta: [
@@ -178,27 +212,27 @@ const applicationSteps = [
   },
 ]
 
-// Confirmed FAQs with authentic, non-exaggerated details
+// FAQs limited to verified product facts — no invented venue, hours, or equipment claims.
 const faqs = [
   {
     q: 'Does my child need previous coding or robotics experience?',
-    a: 'Not at all. Our programs cater to beginners through to experienced young coders. Mentors adapt project complexity to each child\'s individual starting point.',
+    a: 'Not at all. Programs welcome beginners through to more experienced young coders. Mentors adapt project complexity to each learner\'s starting point.',
   },
   {
-    q: 'What equipment does my child need to bring?',
-    a: 'We provide specialized hardware kits, microcontrollers, robotics components, breadboards, and electronic sensors for every session. Specific device and software requirements for each cohort are confirmed during application review.',
+    q: 'What should we bring to sessions?',
+    a: 'Device and materials expectations are confirmed for each cohort during application review. Do not assume a laptop or kit list until that confirmation arrives.',
   },
   {
-    q: 'Where will the November 2026 Holiday Camp take place?',
-    a: 'The upcoming 5-day holiday camp runs Monday to Friday, 9:00 AM – 5:00 PM at Maktaba Kuu, Upper Hill, Nairobi.',
+    q: 'Where and when does a program meet?',
+    a: 'Published program pages show the dates we have on record. Exact daily hours and venue details are confirmed with families after application review until those fields are part of the public catalogue.',
   },
   {
     q: 'Does submitting an application guarantee a reserved seat?',
-    a: 'Your submission generates a unique receipt reference confirming our database recorded your application. To ensure optimal mentor-to-student ratios, placements are formally confirmed following our team\'s admissions review.',
+    a: 'Your submission generates a receipt reference confirming we recorded the application. Placement is confirmed only after admissions review.',
   },
   {
     q: 'How do you keep parents informed of their child\'s progress?',
-    a: 'Mentors record routine project observations and competency evidence. In our upcoming portal, authorized guardians can view constructive feedback, projects, and milestone reports directly.',
+    a: 'Mentors record project observations and competency evidence. Authorized guardians will be able to view released feedback and milestone reports in the parent portal when that milestone ships.',
   },
 ]
 </script>
@@ -318,34 +352,51 @@ const faqs = [
           <div class="lg:col-span-8 space-y-3">
             <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-yellow-400 text-navy-950 text-xs font-bold uppercase tracking-wider">
               <UIcon name="i-lucide-flame" class="w-4 h-4" />
-              Upcoming Camp Feature
+              Featured program
             </div>
             <h2 class="text-2xl sm:text-3xl font-heading font-black text-white">
-              {{ featuredCamp?.title || '5-Day Coding & Robotics Camp — November 2026' }}
+              {{ featuredCamp?.title || 'Featured program unavailable' }}
             </h2>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 text-sm text-navy-200">
-              <div class="flex items-center gap-2">
+            <p v-if="!featuredCamp" class="text-sm text-navy-200">
+              We could not load this program from the catalogue. Browse all published programs instead.
+            </p>
+            <div v-else class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 text-sm text-navy-200">
+              <div v-if="featuredDateRange" class="flex items-center gap-2">
                 <UIcon name="i-lucide-calendar" class="w-5 h-5 text-yellow-400 shrink-0" />
-                <span>23–27 November 2026</span>
+                <span>{{ featuredDateRange }}</span>
               </div>
-              <div class="flex items-center gap-2">
-                <UIcon name="i-lucide-clock" class="w-5 h-5 text-yellow-400 shrink-0" />
-                <span>Mon–Fri, 9:00 AM – 5:00 PM</span>
+              <div v-if="featuredAgeRange" class="flex items-center gap-2">
+                <UIcon name="i-lucide-users" class="w-5 h-5 text-yellow-400 shrink-0" />
+                <span>{{ featuredAgeRange }}</span>
               </div>
-              <div class="flex items-center gap-2">
-                <UIcon name="i-lucide-map-pin" class="w-5 h-5 text-pink-400 shrink-0" />
-                <span>Maktaba Kuu, Upper Hill</span>
+              <div class="flex items-center gap-2 sm:col-span-2">
+                <UIcon name="i-lucide-clipboard-check" class="w-5 h-5 text-pink-400 shrink-0" />
+                <span>{{ campAvailability?.label }}</span>
               </div>
             </div>
           </div>
           <div class="lg:col-span-4 flex flex-col sm:flex-row lg:flex-col gap-3 justify-center">
-            <NuxtLink to="/programs/coding-robotics-camp-nov-2026" class="w-full">
-              <UButton size="lg" block class="bg-yellow-400 hover:bg-yellow-300 text-navy-950 font-bold rounded-full py-3">
-                View Camp Details &amp; Apply
+            <NuxtLink
+              v-if="featuredCamp"
+              :to="`/programs/${featuredCamp.slug}`"
+              class="w-full"
+            >
+              <UButton
+                size="lg"
+                block
+                color="primary"
+                class="font-bold rounded-full py-3"
+              >
+                View program details
+              </UButton>
+            </NuxtLink>
+            <NuxtLink v-else to="/programs" class="w-full">
+              <UButton size="lg" block color="primary" class="font-bold rounded-full py-3">
+                Browse programs
               </UButton>
             </NuxtLink>
             <span class="text-xs text-center text-navy-300">
-              Applications are currently {{ campAvailability?.label.toLowerCase() || 'open' }} for ages {{ featuredCamp?.min_age_years ?? 7 }}–{{ featuredCamp?.max_age_years ?? 17 }}.
+              {{ featuredAvailabilityLine }}
             </span>
           </div>
         </div>

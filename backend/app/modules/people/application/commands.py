@@ -19,6 +19,7 @@ from app.modules.people.application.ports import (
 )
 from app.modules.people.domain.entities import (
     ApplicationProfileMatch,
+    ApplicationReviewDecision,
     DocumentAcceptance,
     GuardianAuthorityCheck,
     GuardianConsent,
@@ -232,6 +233,39 @@ class MatchApplicationToProfilesUseCase:
             guardian_profile_id=guardian_profile_id,
             learner_profile_id=learner_profile_id,
             matching_notes=matching_notes.strip(),
+        )
+
+
+_REVIEW_DECISIONS = frozenset({"under_review", "approved", "rejected", "withdrawn"})
+
+
+class RecordApplicationReviewDecisionUseCase:
+    """Record a human admissions decision without creating a class enrolment."""
+
+    def __init__(self, repository: FamilyPortalRepositoryPort) -> None:
+        self._repository = repository
+
+    async def execute(
+        self,
+        scope: PortalTxScope,
+        *,
+        application_id: uuid.UUID,
+        decision: str,
+        expected_status: str,
+        decision_notes: str,
+    ) -> ApplicationReviewDecision:
+        if decision not in _REVIEW_DECISIONS:
+            raise FamilyValidationError(
+                "Review decisions must be under_review, approved, rejected, or withdrawn."
+            )
+        if len(decision_notes.strip()) < 5:
+            raise FamilyValidationError("Decision notes must be at least 5 characters.")
+        return await self._repository.record_application_review_decision(
+            scope,
+            application_id=application_id,
+            decision=decision,
+            expected_status=expected_status,
+            decision_notes=decision_notes.strip(),
         )
 
 

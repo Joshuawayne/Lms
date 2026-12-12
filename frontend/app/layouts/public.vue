@@ -179,7 +179,7 @@ const navLinks = [
 
           <!-- Verified campaign contact details -->
           <div class="lg:col-span-4 space-y-3">
-            <h3 class="text-xs font-semibold text-white uppercase tracking-wider">Contact &amp; Venues</h3>
+            <h3 class="text-xs font-semibold text-white uppercase tracking-wider">Contact</h3>
             <ul class="space-y-3 text-sm text-navy-300">
               <li class="flex items-start gap-3">
                 <UIcon name="i-lucide-mail" class="w-4 h-4 text-yellow-400 mt-1 shrink-0" />
@@ -202,8 +202,9 @@ const navLinks = [
               <li class="flex items-start gap-3">
                 <UIcon name="i-lucide-map-pin" class="w-4 h-4 text-pink-400 mt-1 shrink-0" />
                 <div>
-                  <span class="block text-xs text-navy-400">Camp Venue (November 2026)</span>
-                  <span class="text-white">Maktaba Kuu, Upper Hill, Nairobi</span>
+                  <span class="block text-xs text-navy-400">Location</span>
+                  <span class="text-white">Nairobi, Kenya</span>
+                  <span class="block text-xs text-navy-400 mt-1">Exact session venues are confirmed per program after application review.</span>
                 </div>
               </li>
             </ul>

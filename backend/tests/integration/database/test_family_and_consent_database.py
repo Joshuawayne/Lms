@@ -1043,7 +1043,8 @@ async def test_guardian_link_audit_enforcement_and_decision_recording(
                 sqlstate=INSUFFICIENT_PRIVILEGE,
             )
 
-        # 3. Decision granting authority requires explicit permission choices
+        # 3. First-time verify with omitted permission choices fails closed
+        # (must not default can_access_records to true).
         async with conn.transaction():
             await _set_portal_context(
                 conn, account_id=admin_acc, supabase_user_id=admin_supa, token_hash=admin_tok
@@ -1061,6 +1062,14 @@ async def test_guardian_link_audit_enforcement_and_decision_recording(
             assert "require explicit choices for can_access_records, can_pickup, and can_authorize_medical" in str(
                 exc_perm.value
             )
+            cur = await conn.execute(
+                "SELECT status, can_access_records FROM lms.guardian_learner_links WHERE id = %s",
+                (link_id,),
+            )
+            denied_row = await cur.fetchone()
+            assert denied_row is not None
+            assert denied_row[0] == "pending_verification"
+            assert denied_row[1] is False
 
         # 4. Verifying with AAL2 session and explicit permissions succeeds and writes audit check row
         async with conn.transaction():
