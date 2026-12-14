@@ -1466,6 +1466,12 @@ BEGIN
         RETURN;
     END IF;
 
+    -- A withdrawn application is closed; a family that returns submits a new application.
+    IF v_app.status = 'withdrawn' THEN
+        RAISE EXCEPTION 'Withdrawn applications are closed and cannot receive further review decisions.'
+            USING ERRCODE = '23514';
+    END IF;
+
     IF p_decision = 'approved' AND (
         v_app.matched_guardian_profile_id IS NULL
         OR v_app.matched_learner_profile_id IS NULL
@@ -1474,18 +1480,20 @@ BEGIN
             USING ERRCODE = '23514';
     END IF;
 
-    UPDATE lms.enrolment_applications
+    -- Qualify through the alias: admitted_at and status are also OUT columns of this function.
+    UPDATE lms.enrolment_applications AS ea
     SET status = p_decision,
+        reviewed_at = now(),
         admitted_at = CASE
-            WHEN p_decision = 'approved' THEN COALESCE(admitted_at, now())
+            WHEN p_decision = 'approved' THEN COALESCE(ea.admitted_at, now())
             ELSE NULL
         END,
         admitted_by_account_id = CASE
-            WHEN p_decision = 'approved' THEN COALESCE(admitted_by_account_id, lms.current_account_id())
+            WHEN p_decision = 'approved' THEN COALESCE(ea.admitted_by_account_id, lms.current_account_id())
             ELSE NULL
         END
-    WHERE id = p_application_id
-    RETURNING lms.enrolment_applications.admitted_at INTO v_admitted_at;
+    WHERE ea.id = p_application_id
+    RETURNING ea.admitted_at INTO v_admitted_at;
 
     INSERT INTO lms.application_audit_events (
         application_id,

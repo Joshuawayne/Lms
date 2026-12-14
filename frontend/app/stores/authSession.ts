@@ -75,6 +75,23 @@ export const useAuthSessionStore = defineStore('authSession', {
       )
     },
 
+    /** True when the account has an active teacher role assignment. */
+    hasTeacherRole(state): boolean {
+      return (
+        state.currentUser?.roles.some(assignment => assignment.role === 'teacher')
+        ?? false
+      )
+    },
+
+    /** True when an active account holds a teacher role (teachers do not require MFA). */
+    isActiveTeacher(state): boolean {
+      return (
+        state.currentUser?.access_state === 'active'
+        && state.currentUser?.account_status === 'active'
+        && state.currentUser.roles.some(assignment => assignment.role === 'teacher')
+      )
+    },
+
     /** True when the account requires MFA elevation before accessing protected routes. */
     requiresMfa(state): boolean {
       return (

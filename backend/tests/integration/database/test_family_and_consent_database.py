@@ -1050,18 +1050,22 @@ async def test_guardian_link_audit_enforcement_and_decision_recording(
                 conn, account_id=admin_acc, supabase_user_id=admin_supa, token_hash=admin_tok
             )
             with pytest.raises(CheckViolation) as exc_perm:
-                await conn.execute(
-                    """
-                    SELECT lms.record_guardian_authority_decision(
-                        %s, 'verified', 'government_id_review',
-                        'National ID verified against birth certificate'
+                # Savepoint: the expected error rolls back only this block, so the
+                # follow-up SELECT can still run in the outer transaction.
+                async with conn.transaction():
+                    await conn.execute(
+                        """
+                        SELECT lms.record_guardian_authority_decision(
+                            %s, 'verified', 'government_id_review',
+                            'National ID verified against birth certificate'
+                        )
+                        """,
+                        (link_id,),
                     )
-                    """,
-                    (link_id,),
-                )
-            assert "require explicit choices for can_access_records, can_pickup, and can_authorize_medical" in str(
-                exc_perm.value
-            )
+            assert (
+                "require explicit choices for can_access_records, can_pickup, "
+                "and can_authorize_medical"
+            ) in str(exc_perm.value)
             cur = await conn.execute(
                 "SELECT status, can_access_records FROM lms.guardian_learner_links WHERE id = %s",
                 (link_id,),

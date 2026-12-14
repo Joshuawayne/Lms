@@ -582,8 +582,82 @@ class FixtureLedger:
             self._consent_event_ids.append(eid)
             return eid
 
+    def _cleanup_classes_and_enrolments(self, conn: psycopg.Connection[dict[str, Any]]) -> None:
+        """Remove class and enrolment rows that reference any fixture program, learner or account.
+
+        Runs first so the program, learner and account deletes below never hit these foreign keys.
+        Skipped on a database that predates the classes and enrolments migration.
+        """
+        row = conn.execute(
+            "SELECT to_regclass('lms.enrolments') IS NOT NULL AS present"
+        ).fetchone()
+        if not row or not row["present"]:
+            return
+        if not (self._program_ids or self._learner_profile_ids or self._account_ids):
+            return
+        params = {
+            "programs": self._program_ids,
+            "learners": self._learner_profile_ids,
+            "accounts": self._account_ids,
+        }
+        enrolment_filter = """
+            SELECT e.id FROM lms.enrolments e
+            WHERE e.program_id = ANY(%(programs)s)
+               OR e.learner_profile_id = ANY(%(learners)s)
+               OR e.enrolled_by_account_id = ANY(%(accounts)s)
+               OR e.withdrawn_by_account_id = ANY(%(accounts)s)
+        """
+        class_filter = """
+            SELECT pc.id FROM lms.program_classes pc
+            WHERE pc.program_id = ANY(%(programs)s)
+               OR pc.lead_teacher_account_id = ANY(%(accounts)s)
+               OR pc.created_by_account_id = ANY(%(accounts)s)
+        """
+        attendance = conn.execute(
+            "SELECT to_regclass('lms.attendance_records') IS NOT NULL AS present"
+        ).fetchone()
+        if attendance and attendance["present"]:
+            session_filter = (
+                f"SELECT cs.id FROM lms.class_sessions cs WHERE cs.class_id IN ({class_filter})"
+            )
+            record_filter = (
+                "SELECT ar.id FROM lms.attendance_records ar "
+                f"WHERE ar.session_id IN ({session_filter}) "
+                f"OR ar.enrolment_id IN ({enrolment_filter})"
+            )
+            conn.execute(
+                f"DELETE FROM lms.attendance_events WHERE record_id IN ({record_filter}) "
+                "OR actor_account_id = ANY(%(accounts)s)",
+                params,
+            )
+            conn.execute(
+                f"DELETE FROM lms.attendance_records WHERE id IN ({record_filter})", params
+            )
+            conn.execute(
+                f"DELETE FROM lms.class_sessions WHERE id IN ({session_filter}) "
+                "OR created_by_account_id = ANY(%(accounts)s)",
+                params,
+            )
+        conn.execute(
+            f"DELETE FROM lms.enrolment_events WHERE enrolment_id IN ({enrolment_filter}) "
+            "OR actor_account_id = ANY(%(accounts)s)",
+            params,
+        )
+        conn.execute(
+            f"DELETE FROM lms.enrolments WHERE id IN ({enrolment_filter}) "
+            f"OR class_id IN ({class_filter})",
+            params,
+        )
+        conn.execute(
+            f"DELETE FROM lms.class_events WHERE class_id IN ({class_filter}) "
+            "OR actor_account_id = ANY(%(accounts)s)",
+            params,
+        )
+        conn.execute(f"DELETE FROM lms.program_classes WHERE id IN ({class_filter})", params)
+
     def cleanup(self) -> None:
         with self.connect() as conn:
+            self._cleanup_classes_and_enrolments(conn)
             if (
                 self._consent_event_ids
                 or self._guardian_consent_ids

@@ -302,7 +302,11 @@ class AuthorizePortalCapabilityUseCase:
                 else (
                     PortalRole.PARENT.value
                     if any(cap.startswith("parent:") for cap in required_capabilities)
-                    else PortalRole.LEARNER.value
+                    else (
+                        PortalRole.TEACHER.value
+                        if any(cap.startswith("teacher:") for cap in required_capabilities)
+                        else PortalRole.LEARNER.value
+                    )
                 )
             )
             raise InsufficientRoleError(primary_role)
@@ -325,6 +329,10 @@ class AuthorizePortalCapabilityUseCase:
                 "admin:people:write",
                 "admin:authority:verify",
                 "admin:applications:match",
+                "admin:classes:read",
+                "admin:classes:write",
+                "admin:enrolments:write",
+                "admin:attendance:write",
             }
             if (
                 any(cap in global_admin_capabilities for cap in admin_matching)

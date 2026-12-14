@@ -1261,6 +1261,291 @@ def test_authoritative_application_matching_lifecycle(
         assert m_admitted.json()["admitted_at"] is not None
 
 
+def test_application_review_decision_records_audit_and_never_enrols(
+    ledger: FixtureLedger,
+    database_target: DatabaseTarget,
+    api_factory: AsyncConnectionFactory,
+    portal_factory: AsyncConnectionFactory,
+) -> None:
+    """Admissions review is a human decision: approval needs matched profiles, stamps
+    admitted_at and reviewed_at, writes an audit event, and never creates an enrolment."""
+    provider = FakeIdentityProvider()
+    admin_email = f"admin-review-{uuid.uuid4().hex[:8]}@jjengacode.test"
+    _, admin_supa_id = ledger.create_account(
+        email=admin_email,
+        status="active",
+        roles=("administrator",),
+    )
+    provider.register_user(
+        FakeProviderUser(
+            supabase_user_id=admin_supa_id,
+            email=admin_email,
+            password="CorrectHorseBatteryStaple!99",
+            mfa_enrolled=True,
+            totp_factor_id="factor-admin-review",
+            valid_totp_code="246810",
+        )
+    )
+
+    prog_id = ledger.create_program("review-prog", "open")
+    prog_slug = str(ledger.scalar("SELECT slug FROM lms.programs WHERE id = %s", (prog_id,)))
+
+    def _submit(client: TestClient, learner_name: str) -> uuid.UUID:
+        res = client.post(
+            f"/api/v1/programs/{prog_slug}/applications",
+            json={
+                "idempotency_key": str(uuid.uuid4()),
+                "guardian_name": "Baba Otieno",
+                "guardian_email": "otieno@example.test",
+                "guardian_relationship": "parent",
+                "learner_name": learner_name,
+                "learner_age_years": 11,
+                "declaration_accepted": True,
+                "declaration_version": 1,
+            },
+        )
+        assert res.status_code == 201, res.text
+        return uuid.UUID(res.json()["id"])
+
+    def _status(app_id: uuid.UUID) -> str:
+        return str(
+            ledger.scalar(
+                "SELECT status::text FROM lms.enrolment_applications WHERE id = %s", (app_id,)
+            )
+        )
+
+    with _build_db_backed_app(database_target, api_factory, portal_factory, provider) as client:
+        admin_headers = _sign_in_session(client, email=admin_email, verify_totp_code="246810")
+        app_id = _submit(client, "Achieng Otieno")
+        url = f"/api/v1/admin/applications/{app_id}/review-decision"
+
+        # CSRF/session boundary: no headers -> refused before any write.
+        unauth = client.post(
+            url,
+            json={
+                "decision": "under_review",
+                "expected_status": "submitted",
+                "decision_notes": "No CSRF token supplied",
+            },
+        )
+        assert unauth.status_code in (401, 403)
+        assert _status(app_id) == "submitted"
+
+        # Short notes are rejected by the API contract.
+        short = client.post(
+            url,
+            json={
+                "decision": "under_review",
+                "expected_status": "submitted",
+                "decision_notes": "ok",
+            },
+            headers=admin_headers,
+        )
+        assert short.status_code == 422
+
+        # submitted -> under_review
+        r1 = client.post(
+            url,
+            json={
+                "decision": "under_review",
+                "expected_status": "submitted",
+                "decision_notes": "Picked up for panel review",
+            },
+            headers=admin_headers,
+        )
+        assert r1.status_code == 200, r1.text
+        body1 = r1.json()
+        assert body1["status"] == "under_review"
+        assert body1["admitted_at"] is None
+        assert body1["creates_enrolment"] is False
+        assert (
+            ledger.scalar(
+                "SELECT reviewed_at IS NOT NULL FROM lms.enrolment_applications WHERE id = %s",
+                (app_id,),
+            )
+            is True
+        )
+
+        # Stale expected status -> 409 and no change.
+        stale = client.post(
+            url,
+            json={
+                "decision": "rejected",
+                "expected_status": "submitted",
+                "decision_notes": "Stale reviewer tab",
+            },
+            headers=admin_headers,
+        )
+        assert stale.status_code == 409
+        assert _status(app_id) == "under_review"
+
+        # Approval without matched profiles -> 422, matching does not imply approval.
+        unmatched = client.post(
+            url,
+            json={
+                "decision": "approved",
+                "expected_status": "under_review",
+                "decision_notes": "Trying to approve unmatched",
+            },
+            headers=admin_headers,
+        )
+        assert unmatched.status_code == 422
+        assert _status(app_id) == "under_review"
+
+        # Create and match profiles, then approve.
+        g_res = client.post(
+            "/api/v1/admin/guardians",
+            json={
+                "first_name": "Baba",
+                "last_name": "Otieno",
+                "email": "otieno@example.test",
+                "preferred_contact_channel": "email",
+            },
+            headers=admin_headers,
+        )
+        g_id = uuid.UUID(g_res.json()["id"])
+        ledger.register_guardian_profile(g_id)
+        l_res = client.post(
+            "/api/v1/admin/learners",
+            json={"first_name": "Achieng", "last_name": "Otieno", "date_of_birth": "2015-02-02"},
+            headers=admin_headers,
+        )
+        l_id = uuid.UUID(l_res.json()["id"])
+        ledger.register_learner_profile(l_id)
+        link_res = client.post(
+            "/api/v1/admin/guardian-learner-links",
+            json={
+                "guardian_profile_id": str(g_id),
+                "learner_profile_id": str(l_id),
+                "relationship": "parent",
+                "authority_scope": "full_legal_guardian",
+            },
+            headers=admin_headers,
+        )
+        assert link_res.status_code in (200, 201), link_res.text
+        match_res = client.post(
+            f"/api/v1/admin/applications/{app_id}/profile-match",
+            json={
+                "guardian_profile_id": str(g_id),
+                "learner_profile_id": str(l_id),
+                "matching_notes": "Matched before approval",
+            },
+            headers=admin_headers,
+        )
+        assert match_res.status_code == 200, match_res.text
+        assert _status(app_id) == "under_review"
+
+        approve = client.post(
+            url,
+            json={
+                "decision": "approved",
+                "expected_status": "under_review",
+                "decision_notes": "Panel approved placement",
+            },
+            headers=admin_headers,
+        )
+        assert approve.status_code == 200, approve.text
+        approved_body = approve.json()
+        assert approved_body["status"] == "approved"
+        assert approved_body["admitted_at"] is not None
+        assert approved_body["creates_enrolment"] is False
+
+        # Safe replay of the same decision writes no extra audit event.
+        replay = client.post(
+            url,
+            json={
+                "decision": "approved",
+                "expected_status": "approved",
+                "decision_notes": "Double click on approve",
+            },
+            headers=admin_headers,
+        )
+        assert replay.status_code == 200
+        assert replay.json()["admitted_at"] == approved_body["admitted_at"]
+
+        review_events = ledger.scalar(
+            "SELECT count(*) FROM lms.application_audit_events "
+            "WHERE application_id = %s AND detail->>'action' = 'review_decision'",
+            (app_id,),
+        )
+        assert review_events == 2
+        assert (
+            ledger.scalar(
+                "SELECT bool_and((detail->>'creates_enrolment')::boolean = false) "
+                "FROM lms.application_audit_events "
+                "WHERE application_id = %s AND detail->>'action' = 'review_decision'",
+                (app_id,),
+            )
+            is True
+        )
+        # Approval is an admissions decision only: no enrolment row is created.
+        assert (
+            ledger.scalar(
+                "SELECT count(*) FROM lms.enrolments WHERE application_id = %s", (app_id,)
+            )
+            == 0
+        )
+
+        # Detail exposes admission timestamps and newest-first review history.
+        detail = client.get(f"/api/v1/admin/applications/{app_id}", headers=admin_headers)
+        assert detail.status_code == 200
+        detail_body = detail.json()
+        assert detail_body["status"] == "approved"
+        assert detail_body["admitted_at"] == approved_body["admitted_at"]
+        assert detail_body["reviewed_at"] is not None
+        assert [(e["from_status"], e["to_status"]) for e in detail_body["review_history"]] == [
+            ("under_review", "approved"),
+            ("submitted", "under_review"),
+        ]
+        assert detail_body["review_history"][0]["notes"] == "Panel approved placement"
+
+        # Revoking an approval clears the admission stamp.
+        reject = client.post(
+            url,
+            json={
+                "decision": "rejected",
+                "expected_status": "approved",
+                "decision_notes": "Family declined the offer",
+            },
+            headers=admin_headers,
+        )
+        assert reject.status_code == 200, reject.text
+        assert reject.json()["admitted_at"] is None
+        assert (
+            ledger.scalar(
+                "SELECT admitted_at IS NULL AND admitted_by_account_id IS NULL "
+                "FROM lms.enrolment_applications WHERE id = %s",
+                (app_id,),
+            )
+            is True
+        )
+
+        # Withdrawn applications are closed.
+        other_id = _submit(client, "Baraka Otieno")
+        other_url = f"/api/v1/admin/applications/{other_id}/review-decision"
+        withdraw = client.post(
+            other_url,
+            json={
+                "decision": "withdrawn",
+                "expected_status": "submitted",
+                "decision_notes": "Family withdrew by phone",
+            },
+            headers=admin_headers,
+        )
+        assert withdraw.status_code == 200, withdraw.text
+        reopen = client.post(
+            other_url,
+            json={
+                "decision": "under_review",
+                "expected_status": "withdrawn",
+                "decision_notes": "Attempt to reopen",
+            },
+            headers=admin_headers,
+        )
+        assert reopen.status_code == 422
+        assert _status(other_id) == "withdrawn"
+
+
 def test_mutation_idempotency_conflicts_and_concurrent_precondition_failures(
     ledger: FixtureLedger,
     database_target: DatabaseTarget,

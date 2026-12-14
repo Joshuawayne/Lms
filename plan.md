@@ -30,6 +30,7 @@ For installation, go to [Local setup](#local-setup). For agent instructions, rea
 - [Teacher workload](#teacher-workload)
 - [Assessment and learner development](#assessment-and-learner-development)
 - [Growth support across the system](#growth-support-across-the-system)
+- [Curriculum, levels and teaching adaptation](#curriculum-levels-and-teaching-adaptation)
 - [Whole-system algorithm](#whole-system-algorithm)
 - [Dynamic activities and integrations](#dynamic-activities-and-integrations)
 - [Nine engineering standards](#nine-engineering-standards)
@@ -408,6 +409,101 @@ Guidance proposes actions. It cannot grant access, publish a report, overwrite a
 assessment or infer a moral trait. Authoritative records and permissions remain
 with the relevant business modules. This guidance applies to the whole system,
 not only to the teacher portal.
+
+## Curriculum, levels and teaching adaptation
+
+**Agreed 14 December 2026.** Admission covers learners aged 7–18, and one program must
+support different teaching approaches. This section turns the growth model into a
+curriculum structure. The tables named here are proposals until their migrations are
+reviewed; they do not exist yet.
+
+### Age and level are separate
+
+Age helps choose suitable language, examples and presentation. Demonstrated
+understanding chooses challenge and support. A 15-year-old beginner may need
+introductory support, while a younger learner may already show advanced skills.
+Teachers must be able to choose suitable alternatives without labelling a learner
+"slow" or "advanced" because of age alone.
+
+For a repetition (loops) activity within one coding and robotics program:
+
+| Illustrative age band | Possible presentation |
+| --- | --- |
+| 7–9 | Act out repeated movements, then build a short block-based sequence with guidance. |
+| 10–12 | Build a repeating animation or robot sequence; predict and test changes. |
+| 13–15 | Create a small game or robot behavior, identify errors and explain the solution. |
+| 16–18 | Develop a more independent project, test its behavior and justify design decisions. |
+
+These are proposed teaching defaults, not placement rules.
+
+### Proposed curriculum model
+
+Do not duplicate a whole course for each age group. Shared outcomes and reusable
+activities let teachers adapt delivery while the learner keeps one connected history.
+
+| Proposed table | Responsibility |
+| --- | --- |
+| `courses` | The curriculum subject, independent of a particular intake. |
+| `course_levels` | Identifiable stages within a course. |
+| `learning_outcomes` | What learners should demonstrate. |
+| `teaching_profiles` | Configurable guidance for age ranges, language, presentation and support. |
+| `activities` and `activity_versions` | Teacher-approved tasks and their exact published instructions. |
+| `activity_variants` | Different routes to the same outcome: guided, independent, alternative representation or extension. |
+| `learner_activity_assignments` | The published version and variant a learner actually received. |
+| Submissions, assessments and feedback | Evidence of attempts, understanding, revision and improvement. |
+| Recommendation records | What was suggested and why, the teacher's decision, and whether it helped. |
+
+Guardian authority, age eligibility, curriculum level and teaching adaptation are
+separate relationships. Each answers a different business question and must not be
+inferred from another.
+
+### Explainable recommendations (first release)
+
+Use teacher-approved content and explicit rules; no machine-learning model is required.
+
+1. Start with the learner's age, relevant prior experience and the teacher's placement.
+2. Observe submitted work, assessment evidence and response to feedback.
+3. Recommend suitable support or a next challenge.
+4. Let the teacher accept or override the recommendation.
+5. Record whether that intervention helped.
+
+Example: *"The learner completed the guided repetition task successfully. Offer an
+independent task next."* A recommendation appears only when its evidence exists, and
+it states that evidence. The same evidence can support parent updates and teacher
+planning.
+
+**Adaptation must respect paid access.** Recommending a challenge never authorizes
+access to another paid course or level. Enrolment (and, later, a payment entitlement)
+remains the only access boundary.
+
+### Learning methods for students
+
+The student experience applies methods with strong research support, through the
+mechanisms in [Growth support across the system](#growth-support-across-the-system):
+
+| Method | Application |
+| --- | --- |
+| Scaffolding that fades | Guided variant first; independent variant once evidence shows success. |
+| Retrieval and spaced practice | Return to earlier concepts in later sessions and new contexts. |
+| Specific, actionable feedback | Name the strategy and one concrete improvement, not only a score. |
+| Metacognition | Prompts to plan, predict, test and explain a revision. |
+| Self-determination (autonomy, competence, belonging) | Choice among variants, achievable challenge, shared roles. |
+| Universal Design for Learning ([CAST](https://udlguidelines.cast.org/)) | Several ways to represent ideas and to demonstrate understanding. |
+
+Do not assign content by "learning style": matching instruction to a style label is
+not supported by evidence. Variants are chosen from evidence and teacher judgment.
+Growth-mindset messages belong inside specific feedback rather than as standalone
+slogans.
+
+### Age records and adult learners
+
+- Store reliable birth information sufficient for the agreed age checks and calculate
+  age when needed; do not maintain a changing `age` field. Application ages remain
+  historical facts (`enrolment_applications.learner_age_years`).
+- Kenya's Constitution defines adulthood from 18. Because admission includes
+  18-year-olds, design an adult-learner consent and access process and review guardian
+  visibility at that transition while preserving learning history. Guardian links
+  already support an `adult_learner_authorized` scope with recorded evidence.
 
 ## Whole-system algorithm
 
@@ -958,6 +1054,9 @@ These checks do not establish complete teaching workflows or production readines
 | Activity configuration | Supported interactions, schema versions, valid branching, attempt policy and execution isolation. |
 | Deployment and operations | Hosting, domain, HTTPS, secrets, backup/recovery, monitoring, CI and integration capacity. |
 | Privacy and rollout | Guardian verification, notices and permissions, retention, accessibility and acceptance criteria. |
+| Curriculum placement | Whether a learner's starting level is set by teacher judgment alone or with a placement activity; how age-band teaching profiles are configured. |
+| Paid access | Payment and entitlement model (for example M-Pesa) so that enrolment, not recommendations, controls access to paid courses and levels. |
+| Adult transition | Consent, account access and guardian visibility when a learner turns 18. |
 
 A reserved provider directory does not select or implement that provider.
 

@@ -47,6 +47,7 @@ from app.modules.people.domain.entities import (
     AdminProgramSummary,
     ApplicationProfileMatch,
     ApplicationReviewDecision,
+    ApplicationReviewEvent,
     ConsentEvent,
     ConsentPurpose,
     DocumentAcceptance,
@@ -376,6 +377,7 @@ class InMemoryFamilyPortalRepository(FamilyPortalRepositoryPort):
         self.known_active_account_ids: set[uuid.UUID] | None = None
         self._mutation_receipts: dict[tuple[uuid.UUID, uuid.UUID], dict[str, Any]] = {}
         self.admitted_applications: dict[uuid.UUID, datetime] = {}
+        self.review_events: dict[uuid.UUID, list[ApplicationReviewEvent]] = {}
         self.applications: dict[uuid.UUID, dict[str, Any]] = {}
         self.programs: dict[uuid.UUID, dict[str, Any]] = {}
         self.accounts: dict[uuid.UUID, dict[str, Any]] = {}
@@ -1236,6 +1238,66 @@ class InMemoryFamilyPortalRepository(FamilyPortalRepositoryPort):
         self.matched_applications[application_id] = match
         return match
 
+    async def record_application_review_decision(
+        self,
+        scope: PortalTxScope,
+        *,
+        application_id: uuid.UUID,
+        decision: str,
+        expected_status: str,
+        decision_notes: str,
+    ) -> ApplicationReviewDecision:
+        """Mirror lms.record_application_review_decision: no enrolment row is ever created."""
+        app = self.applications.get(application_id)
+        if app is None:
+            raise ApplicationNotFoundError(str(application_id))
+        current = app["status"]
+        if current != expected_status:
+            raise FamilyConflictError(
+                f"Application status conflict: expected {expected_status}, found {current}."
+            )
+        if current == decision:
+            return ApplicationReviewDecision(
+                application_id=application_id,
+                status=current,
+                admitted_at=self.admitted_applications.get(application_id),
+            )
+        if current == "withdrawn":
+            raise FamilyValidationError(
+                "Withdrawn applications are closed and cannot receive further review decisions."
+            )
+        match = self.matched_applications.get(application_id)
+        matched = match is not None or (
+            app.get("matched_guardian_profile_id") is not None
+            and app.get("matched_learner_profile_id") is not None
+        )
+        if decision == "approved" and not matched:
+            raise FamilyValidationError(
+                "Approval requires matched guardian and learner profiles. "
+                "Matching does not itself approve placement."
+            )
+        now = datetime.now(UTC)
+        if decision == "approved":
+            self.admitted_applications.setdefault(application_id, now)
+        else:
+            self.admitted_applications.pop(application_id, None)
+        app["status"] = decision
+        app["reviewed_at"] = now
+        self.review_events.setdefault(application_id, []).append(
+            ApplicationReviewEvent(
+                from_status=current,
+                to_status=decision,
+                notes=decision_notes,
+                actor_account_id=scope.account_id,
+                occurred_at=now,
+            )
+        )
+        return ApplicationReviewDecision(
+            application_id=application_id,
+            status=decision,
+            admitted_at=self.admitted_applications.get(application_id),
+        )
+
     async def list_admin_consents(
         self,
         scope: PortalTxScope,
@@ -1796,6 +1858,9 @@ class InMemoryFamilyPortalRepository(FamilyPortalRepositoryPort):
             matched_learner=matched_l,
             document_acceptances=tuple(acceptances),
             consents=tuple(consents),
+            reviewed_at=app.get("reviewed_at"),
+            admitted_at=self.admitted_applications.get(application_id),
+            review_history=tuple(reversed(self.review_events.get(application_id, []))),
         )
 
     async def list_admin_programs(

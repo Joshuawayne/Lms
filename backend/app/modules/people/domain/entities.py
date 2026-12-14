@@ -294,11 +294,25 @@ class ApplicationProfileMatch:
 
 @dataclass(frozen=True)
 class ApplicationReviewDecision:
-    """Human admissions decision. Approval records placement intent and does not create an enrolment."""
+    """Human admissions decision.
+
+    Approval records placement intent and does not create an enrolment.
+    """
 
     application_id: uuid.UUID
     status: str
     admitted_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class ApplicationReviewEvent:
+    """One recorded admissions review decision, read from the application audit trail."""
+
+    from_status: str
+    to_status: str
+    notes: str
+    actor_account_id: uuid.UUID | None
+    occurred_at: datetime
 
 
 @dataclass(frozen=True)
@@ -333,6 +347,9 @@ class AdminApplicationDetail:
     matched_learner: LearnerProfile | None
     document_acceptances: tuple[DocumentAcceptance, ...]
     consents: tuple[GuardianConsent, ...]
+    reviewed_at: datetime | None = None
+    admitted_at: datetime | None = None
+    review_history: tuple[ApplicationReviewEvent, ...] = ()
 
 
 @dataclass(frozen=True)

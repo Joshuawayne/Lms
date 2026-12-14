@@ -20,6 +20,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from app.infrastructure.database.portal_scope import apply_portal_tx_scope
 from app.modules.people.application.errors import (
     AccountAttachmentTargetNotFoundError,
     ApplicationNotFoundError,
@@ -55,6 +56,8 @@ from app.modules.people.domain.entities import (
     AdminOverviewMetrics,
     AdminProgramSummary,
     ApplicationProfileMatch,
+    ApplicationReviewDecision,
+    ApplicationReviewEvent,
     ConsentEvent,
     ConsentPurpose,
     DocumentAcceptance,
@@ -151,17 +154,11 @@ def _unavailable_as_people_error() -> Generator[None]:
 
 async def _set_tx_scope(cur: psycopg.AsyncCursor[Any], scope: PortalTxScope) -> None:
     """Set transaction-local (is_local = true) RLS variables for lms_portal."""
-    await cur.execute(
-        "SELECT set_config('lms.session_token_hash', %(val)s, true)",
-        {"val": scope.session_token_hash},
-    )
-    await cur.execute(
-        "SELECT set_config('lms.account_id', %(val)s, true)",
-        {"val": str(scope.account_id)},
-    )
-    await cur.execute(
-        "SELECT set_config('lms.supabase_user_id', %(val)s, true)",
-        {"val": str(scope.supabase_user_id)},
+    await apply_portal_tx_scope(
+        cur,
+        session_token_hash=scope.session_token_hash,
+        account_id=scope.account_id,
+        supabase_user_id=scope.supabase_user_id,
     )
 
 
@@ -1527,6 +1524,47 @@ class PostgresFamilyPortalRepository(FamilyPortalRepositoryPort):
             except psycopg.Error as err:
                 raise _translate_pg_error(err, not_found_target=str(application_id)) from err
 
+    async def record_application_review_decision(
+        self,
+        scope: PortalTxScope,
+        *,
+        application_id: uuid.UUID,
+        decision: str,
+        expected_status: str,
+        decision_notes: str,
+    ) -> ApplicationReviewDecision:
+        with _unavailable_as_people_error():
+            try:
+                async with (
+                    self._connect() as conn,
+                    conn.transaction(),
+                    conn.cursor(row_factory=dict_row) as cur,
+                ):
+                    await _set_tx_scope(cur, scope)
+                    await cur.execute(
+                        "SELECT application_id, status::text AS status, admitted_at "
+                        "FROM lms.record_application_review_decision("
+                        "%(app_id)s, %(decision)s::lms.application_status, "
+                        "%(expected)s::lms.application_status, %(notes)s"
+                        ")",
+                        {
+                            "app_id": application_id,
+                            "decision": decision,
+                            "expected": expected_status,
+                            "notes": decision_notes,
+                        },
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise ApplicationNotFoundError(str(application_id))
+                    return ApplicationReviewDecision(
+                        application_id=row["application_id"],
+                        status=row["status"],
+                        admitted_at=row["admitted_at"],
+                    )
+            except psycopg.Error as err:
+                raise _translate_pg_error(err, not_found_target=str(application_id)) from err
+
     async def list_admin_consents(
         self,
         scope: PortalTxScope,
@@ -2288,7 +2326,7 @@ class PostgresFamilyPortalRepository(FamilyPortalRepositoryPort):
                         "a.guardian_relationship, a.learner_name, a.learner_age_years, "
                         "a.status, a.submitted_at, a.notes, a.declaration_version, "
                         "a.declaration_accepted_at, a.matched_guardian_profile_id, "
-                        "a.matched_learner_profile_id "
+                        "a.matched_learner_profile_id, a.reviewed_at, a.admitted_at "
                         "FROM lms.enrolment_applications a "
                         "JOIN lms.programs p ON p.id = a.program_id "
                         "WHERE a.id = %(id)s",
@@ -2341,6 +2379,27 @@ class PostgresFamilyPortalRepository(FamilyPortalRepositoryPort):
                         {"app_id": application_id},
                     )
 
+                    await cur.execute(
+                        "SELECT detail->>'from_status' AS from_status, "
+                        "detail->>'to_status' AS to_status, "
+                        "detail->>'notes' AS notes, actor_id, occurred_at "
+                        "FROM lms.application_audit_events "
+                        "WHERE application_id = %(app_id)s "
+                        "AND detail->>'action' = 'review_decision' "
+                        "ORDER BY occurred_at DESC, id DESC",
+                        {"app_id": application_id},
+                    )
+                    review_history = tuple(
+                        ApplicationReviewEvent(
+                            from_status=r["from_status"] or "",
+                            to_status=r["to_status"] or "",
+                            notes=r["notes"] or "",
+                            actor_account_id=r["actor_id"],
+                            occurred_at=r["occurred_at"],
+                        )
+                        for r in await cur.fetchall()
+                    )
+
                     return AdminApplicationDetail(
                         summary=summary,
                         notes=row["notes"],
@@ -2350,6 +2409,9 @@ class PostgresFamilyPortalRepository(FamilyPortalRepositoryPort):
                         matched_learner=matched_l,
                         document_acceptances=tuple(acceptances),
                         consents=tuple(consents),
+                        reviewed_at=row["reviewed_at"],
+                        admitted_at=row["admitted_at"],
+                        review_history=review_history,
                     )
             except psycopg.Error as err:
                 raise _translate_pg_error(err, not_found_target=str(application_id)) from err

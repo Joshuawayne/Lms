@@ -3,7 +3,7 @@
 
   Responsibilities:
   1. Authoritative inbox of enrolment applications submitted through the public portal.
-  2. URL-persisted search and status filters (submitted, under_review, admitted, waitlisted, rejected).
+  2. URL-persisted search and status filters (submitted, under_review, approved, rejected, withdrawn).
   3. Clear visibility into profile matching status (unmatched vs linked to guardian/learner).
   4. Bounded pagination (max 100 per page) with responsive tables and keyboard accessibility.
 -->
@@ -155,9 +155,9 @@ function formatDateTime(iso: string | null | undefined): string {
             <option value="all">All Application Statuses</option>
             <option value="submitted">Submitted</option>
             <option value="under_review">Under Review</option>
-            <option value="admitted">Admitted</option>
-            <option value="waitlisted">Waitlisted</option>
+            <option value="approved">Approved</option>
             <option value="rejected">Rejected</option>
+            <option value="withdrawn">Withdrawn</option>
           </select>
         </div>
       </div>
@@ -223,8 +223,8 @@ function formatDateTime(iso: string | null | undefined): string {
                   :class="{
                     'bg-indigo-50 text-indigo-700 border border-indigo-200': app.status === 'submitted',
                     'bg-amber-50 text-amber-700 border border-amber-200': app.status === 'under_review',
-                    'bg-emerald-50 text-emerald-700 border border-emerald-200': app.status === 'admitted',
-                    'bg-slate-100 text-slate-600 border border-slate-200': app.status === 'waitlisted',
+                    'bg-emerald-50 text-emerald-700 border border-emerald-200': app.status === 'approved',
+                    'bg-slate-100 text-slate-600 border border-slate-200': app.status === 'withdrawn',
                     'bg-rose-50 text-rose-700 border border-rose-200': app.status === 'rejected',
                   }"
                 >

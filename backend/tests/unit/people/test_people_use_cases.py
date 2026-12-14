@@ -15,6 +15,7 @@ from app.modules.people.application.commands import (
     CreateLearnerProfileUseCase,
     CreatePendingGuardianLearnerLinkUseCase,
     MatchApplicationToProfilesUseCase,
+    RecordApplicationReviewDecisionUseCase,
     RecordGuardianAuthorityDecisionUseCase,
     RecordPortalConsentDecisionUseCase,
     RecordPortalDocumentAcceptanceUseCase,
@@ -23,6 +24,7 @@ from app.modules.people.application.commands import (
     WithdrawPortalConsentUseCase,
 )
 from app.modules.people.application.errors import (
+    ApplicationNotFoundError,
     DocumentVersionUnavailableError,
     FamilyConflictError,
     FamilyValidationError,
@@ -48,6 +50,7 @@ from app.modules.people.application.queries import (
     GetPublishedLegalDocumentUseCase,
     ListPublishedLegalDocumentsUseCase,
 )
+from app.modules.people.domain.entities import ApplicationReviewDecision
 from app.modules.people.domain.values import (
     AuthorityCheckDecision,
     ConsentDecisionStatus,
@@ -200,7 +203,7 @@ def test_admin_profile_creation_updates_authority_verification_and_account_attac
     assert link.can_access_records is False
 
     # Childhood scope cannot be verified when learner date_of_birth is unknown
-    with pytest.raises(FamilyValidationError):
+    with pytest.raises(FamilyValidationError, match="date_of_birth is unknown"):
         asyncio.run(
             RecordGuardianAuthorityDecisionUseCase(repo).execute(
                 admin_scope,
@@ -209,6 +212,9 @@ def test_admin_profile_creation_updates_authority_verification_and_account_attac
                     decision=AuthorityCheckDecision.VERIFIED,
                     verification_method="birth_certificate",
                     evidence_summary="Reviewed birth certificate copy",
+                    can_access_records=False,
+                    can_pickup=False,
+                    can_authorize_medical=False,
                 ),
             )
         )
@@ -225,6 +231,7 @@ def test_admin_profile_creation_updates_authority_verification_and_account_attac
                 learner_date_of_birth=date(2014, 5, 10),
                 can_access_records=True,
                 can_pickup=True,
+                can_authorize_medical=False,
             ),
         )
     )
@@ -351,6 +358,8 @@ def test_parent_portal_self_service_consent_grant_withdrawal_and_renewal() -> No
                 verification_method="id_and_birth_cert",
                 evidence_summary="Verified parent ID and child birth certificate",
                 can_access_records=True,
+                can_pickup=False,
+                can_authorize_medical=False,
             ),
         )
     )
@@ -537,6 +546,8 @@ def test_mutation_idempotency_replay_and_conflict() -> None:
         evidence_summary="Verified national ID and birth cert",
         can_access_records=True,
         idempotency_key=dec_idem_key,
+        can_pickup=False,
+        can_authorize_medical=False,
     )
     link_dec, check = asyncio.run(
         RecordGuardianAuthorityDecisionUseCase(repo).execute(admin_scope, dec_input)
@@ -731,6 +742,9 @@ def test_optimistic_update_preconditions() -> None:
                     verification_method="id_doc",
                     evidence_summary="Verified",
                     expected_status=GuardianAuthorityStatus.VERIFIED,
+                    can_access_records=False,
+                    can_pickup=False,
+                    can_authorize_medical=False,
                 ),
             )
         )
@@ -745,6 +759,9 @@ def test_optimistic_update_preconditions() -> None:
                 verification_method="id_doc",
                 evidence_summary="Verified",
                 expected_status=GuardianAuthorityStatus.PENDING_VERIFICATION,
+                can_access_records=False,
+                can_pickup=False,
+                can_authorize_medical=False,
             ),
         )
     )
@@ -808,6 +825,8 @@ def test_repeated_consent_withdrawal_is_idempotent() -> None:
                 verification_method="id_check",
                 evidence_summary="Verified authority",
                 can_access_records=True,
+                can_pickup=False,
+                can_authorize_medical=False,
             ),
         )
     )
@@ -949,3 +968,171 @@ def test_application_profile_matching_use_case() -> None:
                 matching_notes="Conflicting match",
             )
         )
+
+
+def _seed_inbox_application(repo: InMemoryFamilyPortalRepository) -> uuid.UUID:
+    app_id = uuid.uuid4()
+    repo.applications[app_id] = {
+        "id": app_id,
+        "reference": "JJ-REVIEW-001",
+        "program_id": uuid.uuid4(),
+        "program_title": "Junior Coders",
+        "guardian_name": "Mary Public",
+        "guardian_email": "mary@test.local",
+        "guardian_phone": None,
+        "guardian_relationship": "parent",
+        "learner_name": "Max Public",
+        "learner_age_years": 12,
+        "status": "submitted",
+        "submitted_at": datetime(2026, 11, 20, 9, 0, tzinfo=UTC),
+    }
+    return app_id
+
+
+def _match_family(
+    repo: InMemoryFamilyPortalRepository, scope: PortalTxScope, app_id: uuid.UUID
+) -> None:
+    g = asyncio.run(
+        CreateGuardianProfileUseCase(repo).execute(
+            scope,
+            CreateGuardianProfileInput(
+                first_name="Mary",
+                last_name="Public",
+                email="mary@test.local",
+                preferred_contact_channel=PreferredContactChannel.EMAIL,
+                identity_verified=False,
+            ),
+        )
+    )
+    learner = asyncio.run(
+        CreateLearnerProfileUseCase(repo).execute(
+            scope,
+            CreateLearnerProfileInput(
+                first_name="Max",
+                last_name="Public",
+                date_of_birth=date(2014, 3, 3),
+                gender=LearnerGender.MALE,
+            ),
+        )
+    )
+    asyncio.run(
+        CreatePendingGuardianLearnerLinkUseCase(repo).execute(
+            scope,
+            CreatePendingLinkInput(
+                guardian_profile_id=g.id,
+                learner_profile_id=learner.id,
+                relationship=GuardianRelationship.PARENT,
+                authority_scope=GuardianAuthorityScope.FULL_LEGAL_GUARDIAN,
+            ),
+        )
+    )
+    asyncio.run(
+        MatchApplicationToProfilesUseCase(repo).execute(
+            scope,
+            application_id=app_id,
+            guardian_profile_id=g.id,
+            learner_profile_id=learner.id,
+            matching_notes="Matched before admissions review",
+        )
+    )
+
+
+def _review(
+    repo: InMemoryFamilyPortalRepository,
+    scope: PortalTxScope,
+    app_id: uuid.UUID,
+    decision: str,
+    expected: str,
+    notes: str = "Reviewed submission evidence",
+) -> ApplicationReviewDecision:
+    return asyncio.run(
+        RecordApplicationReviewDecisionUseCase(repo).execute(
+            scope,
+            application_id=app_id,
+            decision=decision,
+            expected_status=expected,
+            decision_notes=notes,
+        )
+    )
+
+
+def test_review_decision_validates_input_before_touching_storage() -> None:
+    repo = InMemoryFamilyPortalRepository()
+    scope = _make_scope()
+    app_id = _seed_inbox_application(repo)
+
+    with pytest.raises(FamilyValidationError):
+        _review(repo, scope, app_id, "submitted", "submitted")
+    with pytest.raises(FamilyValidationError):
+        _review(repo, scope, app_id, "under_review", "submitted", notes="   ok  ")
+    with pytest.raises(ApplicationNotFoundError):
+        _review(repo, scope, uuid.uuid4(), "under_review", "submitted")
+    assert repo.applications[app_id]["status"] == "submitted"
+
+
+def test_review_decision_moves_through_review_and_approval_never_enrols() -> None:
+    repo = InMemoryFamilyPortalRepository()
+    scope = _make_scope()
+    app_id = _seed_inbox_application(repo)
+
+    under_review = _review(repo, scope, app_id, "under_review", "submitted")
+    assert under_review.status == "under_review"
+    assert under_review.admitted_at is None
+
+    # Approval requires both profiles matched first.
+    with pytest.raises(FamilyValidationError, match="matched guardian and learner"):
+        _review(repo, scope, app_id, "approved", "under_review")
+    assert repo.applications[app_id]["status"] == "under_review"
+
+    _match_family(repo, scope, app_id)
+    approved = _review(
+        repo, scope, app_id, "approved", "under_review", notes="Seat confirmed by panel"
+    )
+    assert approved.status == "approved"
+    assert approved.admitted_at is not None
+
+    # Replaying the same decision is safe and adds no history.
+    replay = _review(repo, scope, app_id, "approved", "approved")
+    assert replay.admitted_at == approved.admitted_at
+
+    detail = asyncio.run(repo.get_admin_application_detail(scope, app_id))
+    assert detail is not None
+    assert detail.summary.status == "approved"
+    assert detail.admitted_at == approved.admitted_at
+    assert detail.reviewed_at is not None
+    assert [(e.from_status, e.to_status) for e in detail.review_history] == [
+        ("under_review", "approved"),
+        ("submitted", "under_review"),
+    ]
+    assert detail.review_history[0].notes == "Seat confirmed by panel"
+    assert detail.review_history[0].actor_account_id == scope.account_id
+
+
+def test_review_decision_rejects_stale_status_and_clears_admission() -> None:
+    repo = InMemoryFamilyPortalRepository()
+    scope = _make_scope()
+    app_id = _seed_inbox_application(repo)
+    _match_family(repo, scope, app_id)
+    _review(repo, scope, app_id, "approved", "submitted")
+
+    with pytest.raises(FamilyConflictError, match="conflict"):
+        _review(repo, scope, app_id, "rejected", "under_review")
+
+    rejected = _review(repo, scope, app_id, "rejected", "approved", notes="Placement offer revoked")
+    assert rejected.status == "rejected"
+    assert rejected.admitted_at is None
+
+
+def test_withdrawn_application_is_closed_to_further_decisions() -> None:
+    repo = InMemoryFamilyPortalRepository()
+    scope = _make_scope()
+    app_id = _seed_inbox_application(repo)
+    withdrawn = _review(
+        repo, scope, app_id, "withdrawn", "submitted", notes="Family withdrew by email"
+    )
+    assert withdrawn.status == "withdrawn"
+
+    with pytest.raises(FamilyValidationError, match="closed"):
+        _review(repo, scope, app_id, "under_review", "withdrawn")
+    # Replaying the withdrawal itself is still a harmless no-op.
+    assert _review(repo, scope, app_id, "withdrawn", "withdrawn").status == "withdrawn"

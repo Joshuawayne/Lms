@@ -19,6 +19,7 @@ from app.modules.people.domain.entities import (
     AdminProgramSummary,
     ApplicationProfileMatch,
     ApplicationReviewDecision,
+    ApplicationReviewEvent,
     ConsentEvent,
     ConsentPurpose,
     DocumentAcceptance,
@@ -865,7 +866,10 @@ class RecordApplicationReviewDecisionRequest(BaseModel):
 
 
 class ApplicationReviewDecisionResponse(BaseModel):
-    """Recorded admissions decision. creates_enrolment stays false until a later enrolment workflow."""
+    """Recorded admissions decision.
+
+    creates_enrolment stays false until a later enrolment workflow exists.
+    """
 
     application_id: uuid.UUID
     status: str
@@ -963,6 +967,26 @@ class PaginatedApplicationListResponse(BaseModel):
     total_pages: int
 
 
+class ApplicationReviewEventResponse(BaseModel):
+    """One recorded admissions review decision from the application audit trail."""
+
+    from_status: str
+    to_status: str
+    notes: str
+    actor_account_id: uuid.UUID | None = None
+    occurred_at: datetime
+
+    @classmethod
+    def from_domain(cls, entity: ApplicationReviewEvent) -> ApplicationReviewEventResponse:
+        return cls(
+            from_status=entity.from_status,
+            to_status=entity.to_status,
+            notes=entity.notes,
+            actor_account_id=entity.actor_account_id,
+            occurred_at=entity.occurred_at,
+        )
+
+
 class AdminApplicationDetailResponse(BaseModel):
     """Detailed view of an enrolment application for administrative review."""
 
@@ -987,6 +1011,9 @@ class AdminApplicationDetailResponse(BaseModel):
     matched_learner: LearnerProfileResponse | None = None
     document_acceptances: list[DocumentAcceptanceResponse] = []
     consents: list[GuardianConsentResponse] = []
+    reviewed_at: datetime | None = None
+    admitted_at: datetime | None = None
+    review_history: list[ApplicationReviewEventResponse] = []
 
     @classmethod
     def from_domain(cls, entity: AdminApplicationDetail) -> AdminApplicationDetailResponse:
@@ -1022,6 +1049,11 @@ class AdminApplicationDetailResponse(BaseModel):
                 DocumentAcceptanceResponse.from_domain(a) for a in entity.document_acceptances
             ],
             consents=[GuardianConsentResponse.from_domain(c) for c in entity.consents],
+            reviewed_at=entity.reviewed_at,
+            admitted_at=entity.admitted_at,
+            review_history=[
+                ApplicationReviewEventResponse.from_domain(e) for e in entity.review_history
+            ],
         )
 
 

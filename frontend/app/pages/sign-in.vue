@@ -10,6 +10,7 @@
      (POST /api/v1/auth/mfa/totp/enrol) and 6-digit code verification
      (POST /api/v1/auth/mfa/totp/verify) to reach `aal2` assurance before entering `/admin`.
   4. Provides local (current device) and global (all devices) sign-out controls.
+  5. Sends active teachers (password only, no MFA) to the teacher portal at /teacher.
 -->
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
@@ -104,6 +105,9 @@ async function handleSignIn() {
       && context.roles.some(r => r.role === 'administrator')
     ) {
       await navigateTo('/admin')
+    } else if (auth.isActiveTeacher && !context.roles.some(r => r.role === 'administrator')) {
+      // Teachers sign in with a password only; administrators who also teach go through MFA first.
+      await navigateTo('/teacher')
     }
   } catch {
     // Clear password field on failed attempt so user can re-enter it,
@@ -453,6 +457,27 @@ async function handleSignOut(scope: 'local' | 'global' = 'local') {
             class="block w-full text-center rounded-full bg-purple-600 hover:bg-purple-700 text-white font-semibold py-3 px-6 text-sm transition-colors"
           >
             Continue to Administrator Portal
+          </NuxtLink>
+        </div>
+
+        <!-- 3b. Active Teacher -->
+        <div
+          v-else-if="auth.isActiveTeacher"
+          data-testid="teacher-ready-panel"
+          class="space-y-4"
+        >
+          <div class="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 text-sm text-emerald-950 space-y-1">
+            <p class="font-semibold">
+              Signed in as a teacher
+            </p>
+            <p>Open your classes to take registers and see who needs a recap.</p>
+          </div>
+
+          <NuxtLink
+            to="/teacher"
+            class="block w-full text-center rounded-full bg-purple-600 hover:bg-purple-700 text-white font-semibold py-3 px-6 text-sm transition-colors"
+          >
+            Continue to Teacher Portal
           </NuxtLink>
         </div>
 

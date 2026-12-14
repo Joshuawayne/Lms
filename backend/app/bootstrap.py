@@ -20,6 +20,8 @@ from app.infrastructure.database.connection import (
     create_connection_factory,
     create_portal_connection_factory,
 )
+from app.modules.attendance.application.ports import AttendanceRepositoryPort
+from app.modules.attendance.infrastructure.postgres import PostgresAttendanceRepository
 from app.modules.identity.application.errors import AuthServiceUnavailableError
 from app.modules.identity.application.ports import (
     AuthRateLimiterPort,
@@ -43,10 +45,14 @@ from app.modules.people.infrastructure.postgres import (
     PostgresFamilyPortalRepository,
     PostgresPublicLegalDocumentRepository,
 )
+from app.modules.programs.application.enrolment_ports import ClassEnrolmentRepositoryPort
 from app.modules.programs.application.errors import ProgramServiceUnavailableError
 from app.modules.programs.application.ports import (
     ApplicationRepository,
     ProgramRepository,
+)
+from app.modules.programs.infrastructure.enrolment_postgres import (
+    PostgresClassEnrolmentRepository,
 )
 from app.modules.programs.infrastructure.postgres import (
     PostgresApplicationRepository,
@@ -66,6 +72,8 @@ def create_app(
     auth_rate_limiter: AuthRateLimiterPort | None = None,
     public_legal_document_repository: PublicLegalDocumentRepositoryPort | None = None,
     family_portal_repository: FamilyPortalRepositoryPort | None = None,
+    class_enrolment_repository: ClassEnrolmentRepositoryPort | None = None,
+    attendance_repository: AttendanceRepositoryPort | None = None,
 ) -> FastAPI:
     settings = settings if settings is not None else Settings()
     if settings.database_url is not None:
@@ -100,6 +108,10 @@ def create_app(
             auth_rate_limiter = PostgresAuthRateLimiter(portal_factory)
         if family_portal_repository is None:
             family_portal_repository = PostgresFamilyPortalRepository(portal_factory)
+        if class_enrolment_repository is None:
+            class_enrolment_repository = PostgresClassEnrolmentRepository(portal_factory)
+        if attendance_repository is None:
+            attendance_repository = PostgresAttendanceRepository(portal_factory)
 
     if (
         settings.supabase_url is not None
@@ -152,6 +164,8 @@ def create_app(
     app.state.auth_rate_limiter = auth_rate_limiter
     app.state.public_legal_document_repository = public_legal_document_repository
     app.state.family_portal_repository = family_portal_repository
+    app.state.class_enrolment_repository = class_enrolment_repository
+    app.state.attendance_repository = attendance_repository
 
     @app.exception_handler(ApiProblem)
     async def handle_problem(request: Request, error: ApiProblem) -> JSONResponse:
@@ -251,7 +265,9 @@ def create_app(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+        # Every method a route uses must be listed, or browsers fail the preflight (PUT is used
+        # by class edits and attendance registers).
+        allow_methods=["GET", "POST", "PUT", "PATCH", "OPTIONS"],
         allow_headers=["Accept", "Content-Type", "X-Request-ID", "X-CSRF-Token"],
         expose_headers=["X-Request-ID", "Retry-After"],
     )

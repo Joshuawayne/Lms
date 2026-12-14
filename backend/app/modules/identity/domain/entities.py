@@ -190,12 +190,16 @@ class ResolvedUserContext:
                         "admin:people:write",
                         "admin:authority:verify",
                         "admin:applications:match",
+                        "admin:classes:read",
+                        "admin:classes:write",
+                        "admin:enrolments:write",
+                        "admin:attendance:write",
                     ]
                 )
             else:
                 capabilities.append("admin:programs:read")
         if PortalRole.TEACHER in role_set:
-            capabilities.append("teacher:portal:access")
+            capabilities.extend(["teacher:portal:access", "teacher:attendance:write"])
         if PortalRole.PARENT in role_set:
             if self.account.guardian_verified:
                 capabilities.append("parent:portal:access")

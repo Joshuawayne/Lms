@@ -85,3 +85,44 @@ class InvalidApplicationConsentError(ProgramError):
 
     def __init__(self, message: str) -> None:
         super().__init__(message)
+
+
+# ─── classes and enrolments (administrator portal) ──────────────────────────
+
+
+class ClassEnrolmentNotFoundError(ProgramError):
+    """Raised when a program, class, application or enrolment does not exist for the caller."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+
+
+class ClassEnrolmentValidationError(ProgramError):
+    """Raised when class or enrolment input breaks a business rule (422)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+
+
+class ClassEnrolmentConflictError(ProgramError):
+    """Raised when the request conflicts with the current state (stale edit, double placement)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+
+
+class CapacityReachedError(ProgramError):
+    """Raised when a class or program is full and no override reason was given.
+
+    Capacity is a warning, not a wall: the administrator can retry with a recorded reason.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+
+
+class ForbiddenClassEnrolmentError(ProgramError):
+    """Raised when the database refuses the caller (not a verified global administrator)."""
+
+    def __init__(self, message: str = "Administrator authority is required.") -> None:
+        super().__init__(message)

@@ -1126,7 +1126,10 @@ async def record_admin_application_review_decision(
     current: Annotated[AuthenticatedSessionResult, Depends(_resolve_authenticated_session)],
     repository: Annotated[FamilyPortalRepositoryPort, Depends(get_family_portal_repository)],
 ) -> ApplicationReviewDecisionResponse:
-    """Move an application through review. Approval stamps admitted_at and does not enrol the learner."""
+    """Move an application through review.
+
+    Approval stamps admitted_at and does not enrol the learner.
+    """
     scope = _authorize_portal_scope(
         request,
         response,

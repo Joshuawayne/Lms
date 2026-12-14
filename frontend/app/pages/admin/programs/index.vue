@@ -6,6 +6,7 @@
   2. URL-persisted search, pathway, and status filters.
   3. Displays enrollment metrics: applications count, enrolled learner count, capacity, and application window.
   4. Scoped to administrator assignments (program-scoped admins see their assigned programs).
+  5. Links each program to its classes and enrolment screen.
 -->
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
@@ -276,6 +277,14 @@ function formatPathway(p: string): string {
               {{ prog.applications_enabled ? 'Open' : 'Closed' }}
             </span>
           </div>
+
+          <NuxtLink
+            :to="`/admin/programs/${prog.id}/classes`"
+            class="flex items-center justify-between text-xs font-semibold text-purple-600 hover:text-purple-700"
+          >
+            <span>Classes &amp; enrolment</span>
+            <UIcon name="i-lucide-arrow-right" class="w-4 h-4" />
+          </NuxtLink>
         </div>
       </div>
     </div>

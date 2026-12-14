@@ -71,7 +71,12 @@ const routeLabels: Record<string, string> = {
   programs: 'Programs',
   consents: 'Consents & Legal',
   account: 'My Account',
+  classes: 'Classes',
+  sessions: 'Sessions',
 }
+
+// Intermediate paths that have no page of their own: shown as text, not links.
+const UNLINKED_CRUMBS = [/^\/admin\/classes$/, /^\/admin\/sessions$/, /^\/admin\/programs\/[0-9a-f-]{36}$/i]
 
 function isNavActive(to: string, exact = false): boolean {
   if (exact || to === '/admin') {
@@ -92,7 +97,8 @@ const breadcrumbs = computed(() => {
     const label = isUuid
       ? 'Detail'
       : (routeLabels[segment] ?? segment.replace(/-/g, ' '))
-    crumbs.push(isLast ? { label } : { label, to: acc })
+    const linkable = !isLast && !UNLINKED_CRUMBS.some(pattern => pattern.test(acc))
+    crumbs.push(linkable ? { label, to: acc } : { label })
   }
   return crumbs
 })

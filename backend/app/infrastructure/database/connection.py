@@ -24,9 +24,10 @@ RuntimeDatabaseRole = Literal["lms_api", "lms_portal"]
 def _build_conninfo(dsn: SecretStr, sslrootcert: Path | None, connect_timeout: int) -> str:
     conninfo_dict = psycopg.conninfo.conninfo_to_dict(dsn.get_secret_value())
     is_loopback = conninfo_dict.get("host") in ("127.0.0.1", "localhost", None)
-    sslmode = conninfo_dict.get("sslmode") or (
-        "disable" if is_loopback else ("verify-full" if sslrootcert else "prefer")
-    )
+    # Remote hosts always verify the server certificate. Without LMS_DATABASE_SSLROOTCERT
+    # libpq looks for its default root.crt and the connection fails closed rather than
+    # silently falling back to an unverified or plaintext session.
+    sslmode = conninfo_dict.get("sslmode") or ("disable" if is_loopback else "verify-full")
     effective_sslrootcert = None if is_loopback else (str(sslrootcert) if sslrootcert else None)
     return psycopg.conninfo.make_conninfo(
         dsn.get_secret_value(),

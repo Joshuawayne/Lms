@@ -6,6 +6,7 @@ from fastapi import Request
 
 from app.api.problem_details import ApiProblem
 from app.config import Settings
+from app.modules.attendance.application.ports import AttendanceRepositoryPort
 from app.modules.identity.application.ports import (
     AuthRateLimiterPort,
     IdentityProviderPort,
@@ -16,6 +17,7 @@ from app.modules.people.application.ports import (
     FamilyPortalRepositoryPort,
     PublicLegalDocumentRepositoryPort,
 )
+from app.modules.programs.application.enrolment_ports import ClassEnrolmentRepositoryPort
 from app.modules.programs.application.ports import (
     ApplicationRepository,
     ProgramRepository,
@@ -120,3 +122,25 @@ def get_family_portal_repository(request: Request) -> FamilyPortalRepositoryPort
             detail="Family and consent repository is not configured.",
         )
     return cast(FamilyPortalRepositoryPort, repo)
+
+
+def get_class_enrolment_repository(request: Request) -> ClassEnrolmentRepositoryPort:
+    repo = getattr(request.app.state, "class_enrolment_repository", None)
+    if repo is None:
+        raise ApiProblem(
+            status=503,
+            title="Service Unavailable",
+            detail="Class and enrolment repository is not configured.",
+        )
+    return cast(ClassEnrolmentRepositoryPort, repo)
+
+
+def get_attendance_repository(request: Request) -> AttendanceRepositoryPort:
+    repo = getattr(request.app.state, "attendance_repository", None)
+    if repo is None:
+        raise ApiProblem(
+            status=503,
+            title="Service Unavailable",
+            detail="Attendance repository is not configured.",
+        )
+    return cast(AttendanceRepositoryPort, repo)

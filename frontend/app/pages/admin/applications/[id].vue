@@ -6,6 +6,10 @@
   2. Submission facts inspection: learner demographics, guardian contacts, declaration version.
   3. Profile matching workflow: associates unmatched applications with permanent guardian & learner profiles.
   4. Inspection of signed legal documents, SHA-256 digests, and child-specific consent decisions.
+  5. Admissions review decision (under review, approved, rejected, withdrawn) with audit notes.
+     Approval records the admission only; it never creates a class enrolment.
+  6. Class placement: once approved, enrol the learner in a class of the program. Over class or
+     program capacity, the administrator must record a reason before the enrolment is accepted.
 -->
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
@@ -26,6 +30,11 @@ type GuardianSummary = components['schemas']['GuardianProfileResponse']
 type LearnerSummary = components['schemas']['LearnerProfileResponse']
 type PaginatedGuardians = components['schemas']['PaginatedGuardianListResponse']
 type PaginatedLearners = components['schemas']['PaginatedLearnerListResponse']
+type ReviewDecisionResponse = components['schemas']['ApplicationReviewDecisionResponse']
+type ReviewDecision = components['schemas']['RecordApplicationReviewDecisionRequest']['decision']
+type ClassListing = components['schemas']['ProgramClassListResponse']
+type Enrolment = components['schemas']['EnrolmentResponse']
+type EnrolmentList = components['schemas']['EnrolmentListResponse']
 
 const application = ref<ApplicationDetail | null>(null)
 const loading = ref(true)
@@ -42,6 +51,161 @@ const guardiansList = ref<GuardianSummary[]>([])
 const learnersList = ref<LearnerSummary[]>([])
 const loadingProfiles = ref(false)
 
+// Admissions review decision state
+const REVIEW_OPTIONS: { value: ReviewDecision; label: string; hint: string }[] = [
+  { value: 'under_review', label: 'Under review', hint: 'Mark that a reviewer has picked this application up.' },
+  { value: 'approved', label: 'Approve admission', hint: 'Records the admission. It does not create a class enrolment.' },
+  { value: 'rejected', label: 'Reject', hint: 'Declines placement for this application.' },
+  { value: 'withdrawn', label: 'Withdraw', hint: 'Closes the application. No further decisions can be recorded on it.' },
+]
+const reviewDecision = ref<ReviewDecision | ''>('')
+const reviewNotes = ref('')
+const reviewSubmitting = ref(false)
+const reviewError = ref<string | null>(null)
+const reviewNotice = ref<string | null>(null)
+
+const isFullyMatched = computed(() =>
+  Boolean(application.value?.matched_guardian_profile_id && application.value?.matched_learner_profile_id),
+)
+const isClosed = computed(() => application.value?.status === 'withdrawn')
+const availableReviewOptions = computed(() =>
+  REVIEW_OPTIONS.filter(option => option.value !== application.value?.status),
+)
+const selectedReviewHint = computed(() =>
+  REVIEW_OPTIONS.find(option => option.value === reviewDecision.value)?.hint ?? '',
+)
+const approvalBlocked = computed(() => reviewDecision.value === 'approved' && !isFullyMatched.value)
+const canSubmitReview = computed(() =>
+  Boolean(reviewDecision.value)
+  && reviewNotes.value.trim().length >= 5
+  && !approvalBlocked.value
+  && !reviewSubmitting.value,
+)
+
+function errorDetail(err: unknown, fallback: string): string {
+  return (err as { data?: { detail?: string }; message?: string })?.data?.detail
+    || (err as { message?: string })?.message
+    || fallback
+}
+
+async function handleReviewDecision() {
+  if (!application.value || !reviewDecision.value || !canSubmitReview.value) return
+  reviewSubmitting.value = true
+  reviewError.value = null
+  reviewNotice.value = null
+  try {
+    const result = await $api<ReviewDecisionResponse>(
+      `/api/v1/admin/applications/${applicationId}/review-decision`,
+      {
+        method: 'POST',
+        body: {
+          decision: reviewDecision.value,
+          expected_status: application.value.status,
+          decision_notes: reviewNotes.value.trim(),
+        },
+      },
+    )
+    reviewNotice.value = result.status === 'approved'
+      ? 'Admission approved. No enrolment was created; enrolment is a separate step.'
+      : `Decision recorded: ${result.status.replace('_', ' ')}.`
+    reviewDecision.value = ''
+    reviewNotes.value = ''
+    await fetchApplication()
+  } catch (err: unknown) {
+    const statusCode = (err as { statusCode?: number; status?: number })?.statusCode
+      ?? (err as { status?: number })?.status
+    if (statusCode === 409) {
+      reviewError.value = 'Someone else changed this application while you were reviewing it. The latest status has been reloaded; check it and decide again.'
+      await fetchApplication()
+    } else {
+      reviewError.value = errorDetail(err, 'Failed to record the review decision.')
+    }
+  } finally {
+    reviewSubmitting.value = false
+  }
+}
+
+// Class placement state
+const classListing = ref<ClassListing | null>(null)
+const placement = ref<Enrolment | null>(null)
+const placementLoading = ref(false)
+const placementError = ref<string | null>(null)
+const placementNotice = ref<string | null>(null)
+const selectedClassId = ref('')
+const placementNotes = ref('')
+const capacityWarning = ref<string | null>(null)
+const overrideReason = ref('')
+const enrolling = ref(false)
+
+const enrollableClasses = computed(() => classListing.value?.items.filter(c => c.accepts_enrolments) ?? [])
+const selectedClass = computed(() => enrollableClasses.value.find(c => c.id === selectedClassId.value) ?? null)
+const selectedIsFull = computed(() => Boolean(selectedClass.value?.is_full || classListing.value?.program_is_full))
+const canEnrol = computed(() =>
+  Boolean(selectedClassId.value)
+  && !enrolling.value
+  && (!capacityWarning.value || overrideReason.value.trim().length >= 5),
+)
+
+async function fetchPlacement() {
+  if (!application.value || application.value.status !== 'approved') {
+    classListing.value = null
+    placement.value = null
+    return
+  }
+  placementLoading.value = true
+  placementError.value = null
+  try {
+    const [classes, enrolments] = await Promise.all([
+      $api<ClassListing>(`/api/v1/admin/programs/${application.value.program_id}/classes`, { method: 'GET' }),
+      $api<EnrolmentList>('/api/v1/admin/enrolments', { method: 'GET', params: { application_id: applicationId } }),
+    ])
+    classListing.value = classes
+    placement.value = enrolments.items[0] ?? null
+  } catch (err: unknown) {
+    placementError.value = errorDetail(err, 'Failed to load classes for this program.')
+  } finally {
+    placementLoading.value = false
+  }
+}
+
+function onClassChange() {
+  capacityWarning.value = null
+  overrideReason.value = ''
+  placementError.value = null
+}
+
+async function handleEnrol() {
+  if (!canEnrol.value) return
+  enrolling.value = true
+  placementError.value = null
+  placementNotice.value = null
+  try {
+    const result = await $api<Enrolment>(`/api/v1/admin/applications/${applicationId}/enrolment`, {
+      method: 'POST',
+      body: {
+        class_id: selectedClassId.value,
+        notes: placementNotes.value.trim() || null,
+        capacity_override_reason: capacityWarning.value ? overrideReason.value.trim() : null,
+      },
+    })
+    placement.value = result
+    placementNotice.value = `${result.learner_name ?? 'The learner'} is enrolled in ${result.class_name ?? 'the class'}.`
+    capacityWarning.value = null
+    overrideReason.value = ''
+    placementNotes.value = ''
+    await fetchPlacement()
+  } catch (err: unknown) {
+    const data = (err as { data?: { title?: string; detail?: string } })?.data
+    if (data?.title === 'Capacity Reached') {
+      capacityWarning.value = data.detail ?? 'This class or program is full.'
+    } else {
+      placementError.value = errorDetail(err, 'Failed to enrol the learner.')
+    }
+  } finally {
+    enrolling.value = false
+  }
+}
+
 async function fetchApplication() {
   loading.value = true
   fetchError.value = null
@@ -50,6 +214,7 @@ async function fetchApplication() {
       method: 'GET',
     })
     application.value = data
+    void fetchPlacement()
   } catch (err: unknown) {
     fetchError.value = (err as { data?: { detail?: string }; message?: string })?.data?.detail
       || (err as { message?: string })?.message
@@ -166,8 +331,8 @@ function formatDateTime(iso: string | null | undefined): string {
               :class="{
                 'bg-indigo-50 text-indigo-700 border border-indigo-200': application.status === 'submitted',
                 'bg-amber-50 text-amber-700 border border-amber-200': application.status === 'under_review',
-                'bg-emerald-50 text-emerald-700 border border-emerald-200': application.status === 'admitted',
-                'bg-slate-100 text-slate-600 border border-slate-200': application.status === 'waitlisted',
+                'bg-emerald-50 text-emerald-700 border border-emerald-200': application.status === 'approved',
+                'bg-slate-100 text-slate-600 border border-slate-200': application.status === 'withdrawn',
                 'bg-rose-50 text-rose-700 border border-rose-200': application.status === 'rejected',
               }"
             >
@@ -312,6 +477,188 @@ function formatDateTime(iso: string | null | undefined): string {
             Match Now
           </UButton>
         </div>
+      </div>
+
+      <!-- ── Admissions Review Decision ───────────────────────────────────── -->
+      <div class="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4" data-testid="admissions-review">
+        <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 border-b border-slate-100 pb-3">
+          <div>
+            <h2 class="text-base font-heading font-semibold text-slate-900">
+              Admissions Review Decision
+            </h2>
+            <p class="text-xs text-slate-500">
+              A person records the decision. Approving admits the learner to this program but does not create a class enrolment.
+            </p>
+          </div>
+          <dl class="text-[11px] text-slate-500 sm:text-right shrink-0 space-y-0.5">
+            <div><dt class="inline">Last reviewed:</dt> <dd class="inline font-semibold text-slate-700">{{ formatDateTime(application.reviewed_at) }}</dd></div>
+            <div v-if="application.admitted_at">
+              <dt class="inline">Admitted:</dt> <dd class="inline font-semibold text-emerald-700">{{ formatDateTime(application.admitted_at) }}</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div v-if="reviewNotice" class="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs" role="status">
+          {{ reviewNotice }}
+        </div>
+        <div v-if="reviewError" class="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs" role="alert">
+          {{ reviewError }}
+        </div>
+
+        <div v-if="isClosed" class="p-3 rounded-lg bg-slate-50 border border-slate-200 text-slate-600 text-xs">
+          This application was withdrawn and is closed. If the family returns, they submit a new application.
+        </div>
+
+        <form v-else class="space-y-3 text-xs" data-testid="review-decision-form" @submit.prevent="handleReviewDecision">
+          <fieldset>
+            <legend class="block font-semibold text-slate-700 mb-1.5">Decision</legend>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label
+                v-for="option in availableReviewOptions"
+                :key="option.value"
+                class="flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer"
+                :class="reviewDecision === option.value
+                  ? 'border-purple-500 bg-purple-50 text-purple-900'
+                  : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'"
+              >
+                <input
+                  v-model="reviewDecision"
+                  type="radio"
+                  name="review-decision"
+                  :value="option.value"
+                  class="accent-purple-600"
+                >
+                <span class="font-semibold">{{ option.label }}</span>
+              </label>
+            </div>
+            <p v-if="selectedReviewHint" class="mt-1.5 text-slate-500">{{ selectedReviewHint }}</p>
+          </fieldset>
+
+          <div v-if="approvalBlocked" class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">
+            Match this application to a guardian and a learner profile before approving it.
+            <button type="button" class="font-semibold underline ml-1" @click="openMatchModal">Match now</button>
+          </div>
+
+          <div>
+            <label for="review-notes" class="block font-semibold text-slate-700 mb-1">Decision notes (kept in the audit trail)</label>
+            <textarea
+              id="review-notes"
+              v-model="reviewNotes"
+              rows="3"
+              maxlength="1000"
+              class="w-full px-3 py-2 rounded-lg border border-slate-200"
+              placeholder="What you checked and why you reached this decision (at least 5 characters)."
+            />
+          </div>
+
+          <div class="flex items-center justify-end pt-1">
+            <UButton
+              size="sm"
+              color="primary"
+              type="submit"
+              :loading="reviewSubmitting"
+              :disabled="!canSubmitReview"
+              class="bg-purple-600 hover:bg-purple-700 text-white rounded-lg"
+            >
+              Record Decision
+            </UButton>
+          </div>
+        </form>
+
+        <div class="pt-2">
+          <h3 class="text-xs font-semibold text-slate-700 mb-2">Review history ({{ application.review_history?.length || 0 }})</h3>
+          <p v-if="!application.review_history || application.review_history.length === 0" class="text-xs text-slate-400">
+            No review decisions recorded yet.
+          </p>
+          <ol v-else class="space-y-2" data-testid="review-history">
+            <li
+              v-for="(event, index) in application.review_history"
+              :key="`${event.occurred_at}-${index}`"
+              class="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs"
+            >
+              <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span class="font-semibold text-slate-900 capitalize">{{ event.from_status.replace('_', ' ') }}</span>
+                <UIcon name="i-lucide-arrow-right" class="w-3 h-3 text-slate-400" />
+                <span class="font-semibold text-slate-900 capitalize">{{ event.to_status.replace('_', ' ') }}</span>
+                <span class="text-slate-400 ml-auto">{{ formatDateTime(event.occurred_at) }}</span>
+              </div>
+              <p class="mt-1 text-slate-600 whitespace-pre-wrap">{{ event.notes }}</p>
+            </li>
+          </ol>
+        </div>
+      </div>
+
+      <!-- ── Class Placement ──────────────────────────────────────────────── -->
+      <div
+        v-if="application.status === 'approved' || placement"
+        class="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4"
+        data-testid="class-placement"
+      >
+        <div class="border-b border-slate-100 pb-3">
+          <h2 class="text-base font-heading font-semibold text-slate-900">Class Placement</h2>
+          <p class="text-xs text-slate-500">
+            Enrol the admitted learner in a class of {{ application.program_title }}. This gives them a seat; the admission decision above stays as it is.
+          </p>
+        </div>
+
+        <div v-if="placementNotice" class="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs" role="status">
+          {{ placementNotice }}
+        </div>
+        <div v-if="placementError" class="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs" role="alert">
+          {{ placementError }}
+        </div>
+
+        <p v-if="placementLoading" class="text-xs text-slate-400">Loading classes…</p>
+
+        <div v-else-if="placement" class="p-4 rounded-xl border border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div class="space-y-0.5">
+            <span class="text-[10px] font-semibold uppercase text-slate-400 block">Enrolled in</span>
+            <span class="text-sm font-bold text-slate-900 block">{{ placement.class_name }}</span>
+            <span class="text-slate-500 capitalize">Status: {{ placement.status }} · since {{ formatDateTime(placement.enrolled_at) }}</span>
+            <span v-if="placement.capacity_override_reason" class="block text-amber-700">Enrolled over capacity: {{ placement.capacity_override_reason }}</span>
+            <span v-if="placement.withdrawal_reason" class="block text-slate-500">Withdrawn: {{ placement.withdrawal_reason }}</span>
+          </div>
+          <NuxtLink :to="`/admin/classes/${placement.class_id}`">
+            <UButton size="xs" color="neutral" variant="outline" class="bg-white">View class →</UButton>
+          </NuxtLink>
+        </div>
+
+        <div v-else-if="classListing && enrollableClasses.length === 0" class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+          This program has no open classes yet.
+          <NuxtLink :to="`/admin/programs/${application.program_id}/classes`" class="font-semibold underline ml-1">Create a class</NuxtLink>
+        </div>
+
+        <form v-else-if="classListing" class="space-y-3 text-xs" data-testid="enrol-form" @submit.prevent="handleEnrol">
+          <div>
+            <label for="placement-class" class="block font-semibold text-slate-700 mb-1">Class</label>
+            <select id="placement-class" v-model="selectedClassId" class="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white" @change="onClassChange">
+              <option value="" disabled>Choose a class…</option>
+              <option v-for="c in enrollableClasses" :key="c.id" :value="c.id">
+                {{ c.name }} — {{ c.capacity ? `${c.active_enrolment_count}/${c.capacity} seats` : `${c.active_enrolment_count} enrolled` }}{{ c.is_full ? ' (full)' : '' }}
+              </option>
+            </select>
+            <p v-if="selectedClass && selectedIsFull && !capacityWarning" class="mt-1 text-amber-700">
+              {{ selectedClass.is_full ? 'This class is full.' : 'The program is full.' }} You'll be asked for a reason to enrol over capacity.
+            </p>
+          </div>
+
+          <div>
+            <label for="placement-notes" class="block font-semibold text-slate-700 mb-1">Notes for the class (optional)</label>
+            <input id="placement-notes" v-model="placementNotes" maxlength="1000" class="w-full px-3 py-2 rounded-lg border border-slate-200" placeholder="e.g. Bring own laptop">
+          </div>
+
+          <div v-if="capacityWarning" class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 space-y-2" role="alert">
+            <p class="font-semibold">{{ capacityWarning }}</p>
+            <label for="override-reason" class="block font-semibold">Reason for enrolling over capacity (kept in the audit trail)</label>
+            <textarea id="override-reason" v-model="overrideReason" rows="2" maxlength="500" class="w-full px-3 py-2 rounded-lg border border-amber-300 bg-white" placeholder="At least 5 characters, e.g. sibling already in this group" />
+          </div>
+
+          <div class="flex justify-end">
+            <UButton size="sm" color="primary" type="submit" :loading="enrolling" :disabled="!canEnrol" class="bg-purple-600 hover:bg-purple-700 text-white rounded-lg">
+              {{ capacityWarning ? 'Enrol over capacity' : 'Enrol in class' }}
+            </UButton>
+          </div>
+        </form>
       </div>
 
       <!-- ── Legal Documents & Declarations Accepted ──────────────────────── -->
