@@ -59,6 +59,7 @@ const navLinks: { label: string; to: string; icon: string; exact?: boolean }[] =
   { label: 'Learners', to: '/admin/learners', icon: 'i-lucide-graduation-cap' },
   { label: 'Applications', to: '/admin/applications', icon: 'i-lucide-inbox' },
   { label: 'Programs', to: '/admin/programs', icon: 'i-lucide-book-open' },
+  { label: 'Reports', to: '/admin/reports', icon: 'i-lucide-file-check' },
   { label: 'Consents & Legal', to: '/admin/consents', icon: 'i-lucide-file-text' },
   { label: 'My Account', to: '/admin/account', icon: 'i-lucide-shield-check', exact: true },
 ]
@@ -72,11 +73,12 @@ const routeLabels: Record<string, string> = {
   consents: 'Consents & Legal',
   account: 'My Account',
   classes: 'Classes',
-  sessions: 'Sessions',
+  schedules: 'Sessions',
+  reports: 'Reports',
 }
 
 // Intermediate paths that have no page of their own: shown as text, not links.
-const UNLINKED_CRUMBS = [/^\/admin\/classes$/, /^\/admin\/sessions$/, /^\/admin\/programs\/[0-9a-f-]{36}$/i]
+const UNLINKED_CRUMBS = [/^\/admin\/classes$/, /^\/admin\/schedules$/, /^\/admin\/programs\/[0-9a-f-]{36}$/i]
 
 function isNavActive(to: string, exact = false): boolean {
   if (exact || to === '/admin') {

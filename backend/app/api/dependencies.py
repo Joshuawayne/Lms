@@ -6,13 +6,17 @@ from fastapi import Request
 
 from app.api.problem_details import ApiProblem
 from app.config import Settings
+from app.modules.activities.application.ports import ActivityRepositoryPort
+from app.modules.assessments.application.ports import ObservationRepositoryPort
 from app.modules.attendance.application.ports import AttendanceRepositoryPort
+from app.modules.guidance.application.ports import ReflectionRepositoryPort
 from app.modules.identity.application.ports import (
     AuthRateLimiterPort,
     IdentityProviderPort,
     IdentityRepositoryPort,
     TokenCipherPort,
 )
+from app.modules.live_classes.application.ports import LiveClassRepositoryPort
 from app.modules.people.application.ports import (
     FamilyPortalRepositoryPort,
     PublicLegalDocumentRepositoryPort,
@@ -22,6 +26,8 @@ from app.modules.programs.application.ports import (
     ApplicationRepository,
     ProgramRepository,
 )
+from app.modules.reports.application.ports import ReportRepositoryPort
+from app.modules.submissions.application.ports import SubmissionRepositoryPort
 from app.shared.application.database_probe import DatabaseProbe
 
 
@@ -144,3 +150,69 @@ def get_attendance_repository(request: Request) -> AttendanceRepositoryPort:
             detail="Attendance repository is not configured.",
         )
     return cast(AttendanceRepositoryPort, repo)
+
+
+def get_observation_repository(request: Request) -> ObservationRepositoryPort:
+    repo = getattr(request.app.state, "observation_repository", None)
+    if repo is None:
+        raise ApiProblem(
+            status=503,
+            title="Service Unavailable",
+            detail="Observation repository is not configured.",
+        )
+    return cast(ObservationRepositoryPort, repo)
+
+
+def get_reflection_repository(request: Request) -> ReflectionRepositoryPort:
+    repo = getattr(request.app.state, "reflection_repository", None)
+    if repo is None:
+        raise ApiProblem(
+            status=503,
+            title="Service Unavailable",
+            detail="Reflection repository is not configured.",
+        )
+    return cast(ReflectionRepositoryPort, repo)
+
+
+def get_report_repository(request: Request) -> ReportRepositoryPort:
+    repo = getattr(request.app.state, "report_repository", None)
+    if repo is None:
+        raise ApiProblem(
+            status=503,
+            title="Service Unavailable",
+            detail="Report repository is not configured.",
+        )
+    return cast(ReportRepositoryPort, repo)
+
+
+def get_activity_repository(request: Request) -> ActivityRepositoryPort:
+    repo = getattr(request.app.state, "activity_repository", None)
+    if repo is None:
+        raise ApiProblem(
+            status=503,
+            title="Service Unavailable",
+            detail="Activity repository is not configured.",
+        )
+    return cast(ActivityRepositoryPort, repo)
+
+
+def get_submission_repository(request: Request) -> SubmissionRepositoryPort:
+    repo = getattr(request.app.state, "submission_repository", None)
+    if repo is None:
+        raise ApiProblem(
+            status=503,
+            title="Service Unavailable",
+            detail="Submission repository is not configured.",
+        )
+    return cast(SubmissionRepositoryPort, repo)
+
+
+def get_live_class_repository(request: Request) -> LiveClassRepositoryPort:
+    repo = getattr(request.app.state, "live_class_repository", None)
+    if repo is None:
+        raise ApiProblem(
+            status=503,
+            title="Service Unavailable",
+            detail="Live class repository is not configured.",
+        )
+    return cast(LiveClassRepositoryPort, repo)

@@ -446,7 +446,7 @@ useHead({
             </div>
             <div class="flex items-center gap-2 shrink-0">
               <span class="inline-flex px-2 py-0.5 rounded text-[11px] font-medium capitalize" :class="{ 'bg-indigo-50 text-indigo-700 border border-indigo-200': s.status === 'scheduled', 'bg-emerald-50 text-emerald-700 border border-emerald-200': s.status === 'held', 'bg-rose-50 text-rose-700 border border-rose-200': s.status === 'cancelled' }">{{ s.status }}</span>
-              <NuxtLink v-if="s.status !== 'cancelled'" :to="`/admin/sessions/${s.id}`">
+              <NuxtLink v-if="s.status !== 'cancelled'" :to="`/admin/schedules/${s.id}`">
                 <UButton size="xs" color="neutral" variant="outline" class="rounded-lg bg-white">
                   {{ s.scheduled_on > todayIso ? 'View' : s.counts.recorded ? 'Edit register' : 'Take register' }}
                 </UButton>

@@ -16,9 +16,11 @@ definePageMeta({
 
 type TeacherClass = components['schemas']['TeacherClassResponse']
 type TeacherClassList = components['schemas']['TeacherClassListResponse']
+type StepList = components['schemas']['TeacherNextStepListResponse']
 
 const { $api } = useNuxtApp()
 const classes = ref<TeacherClass[]>([])
+const openFollowUps = ref(0)
 const loading = ref(true)
 const fetchError = ref<string | null>(null)
 
@@ -31,8 +33,12 @@ async function load() {
   loading.value = true
   fetchError.value = null
   try {
-    const data = await $api<TeacherClassList>('/api/v1/teacher/classes', { method: 'GET' })
+    const [data, steps] = await Promise.all([
+      $api<TeacherClassList>('/api/v1/teacher/classes', { method: 'GET' }),
+      $api<StepList>('/api/v1/teacher/next-steps', { method: 'GET' }).catch(() => ({ items: [] })),
+    ])
     classes.value = data.items
+    openFollowUps.value = steps.items.length
   } catch (err: unknown) {
     fetchError.value = (err as { data?: { detail?: string } })?.data?.detail || 'Failed to load your classes.'
   } finally {
@@ -61,6 +67,19 @@ useHead({ title: 'My classes — Jjenga Code Teacher' })
         <template v-else-if="!loading && classes.length">All registers are up to date.</template>
       </p>
     </div>
+
+    <NuxtLink
+      v-if="!loading && openFollowUps > 0"
+      to="/teacher/observations"
+      class="flex items-center justify-between gap-3 bg-white rounded-xl border border-purple-200 p-4 hover:border-purple-400 transition"
+      data-testid="follow-ups-banner"
+    >
+      <span class="text-sm text-slate-700 flex items-center gap-2">
+        <UIcon name="i-lucide-flag" class="w-4 h-4 text-purple-600" />
+        {{ openFollowUps }} next step{{ openFollowUps === 1 ? '' : 's' }} to follow up with learners
+      </span>
+      <span class="text-xs font-semibold text-purple-700">Review →</span>
+    </NuxtLink>
 
     <div v-if="loading" class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-400">
       Loading your classes…

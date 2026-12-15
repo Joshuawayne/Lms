@@ -1,5 +1,5 @@
 <!--
-  Session Register Screen — /admin/sessions/:id
+  Session Register Screen — /admin/schedules/:sessionId
 
   Administrator view of one session's attendance register. The register itself (statuses,
   "not recorded" kept distinct from "absent", one-tap "mark the rest present", recap hint) lives in
@@ -16,7 +16,7 @@ definePageMeta({
 })
 
 const route = useRoute()
-const sessionId = String(route.params.id)
+const sessionId = String(route.params.sessionId)
 const classId = ref<string | null>(null)
 const className = ref<string | null>(null)
 

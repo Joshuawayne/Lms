@@ -194,12 +194,25 @@ class ResolvedUserContext:
                         "admin:classes:write",
                         "admin:enrolments:write",
                         "admin:attendance:write",
+                        "admin:reports:review",
                     ]
                 )
             else:
                 capabilities.append("admin:programs:read")
         if PortalRole.TEACHER in role_set:
-            capabilities.extend(["teacher:portal:access", "teacher:attendance:write"])
+            capabilities.extend(
+                [
+                    "teacher:portal:access",
+                    "teacher:attendance:write",
+                    "teacher:observations:write",
+                    "teacher:assessments:write",
+                    "teacher:reflections:write",
+                    "teacher:reports:write",
+                    "teacher:activities:write",
+                    "teacher:assignments:write",
+                    "teacher:live-classes:write",
+                ]
+            )
         if PortalRole.PARENT in role_set:
             if self.account.guardian_verified:
                 capabilities.append("parent:portal:access")

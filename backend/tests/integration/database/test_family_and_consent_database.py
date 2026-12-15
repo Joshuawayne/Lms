@@ -1075,7 +1075,7 @@ async def test_guardian_link_audit_enforcement_and_decision_recording(
             assert denied_row[0] == "pending_verification"
             assert denied_row[1] is False
 
-        # 4. Verifying with AAL2 session and explicit permissions succeeds and writes audit check row
+        # 4. Verifying with AAL2 + explicit permissions succeeds and writes the audit check row
         async with conn.transaction():
             await _set_portal_context(
                 conn, account_id=admin_acc, supabase_user_id=admin_supa, token_hash=admin_tok

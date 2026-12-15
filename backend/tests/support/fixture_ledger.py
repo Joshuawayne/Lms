@@ -588,9 +588,7 @@ class FixtureLedger:
         Runs first so the program, learner and account deletes below never hit these foreign keys.
         Skipped on a database that predates the classes and enrolments migration.
         """
-        row = conn.execute(
-            "SELECT to_regclass('lms.enrolments') IS NOT NULL AS present"
-        ).fetchone()
+        row = conn.execute("SELECT to_regclass('lms.enrolments') IS NOT NULL AS present").fetchone()
         if not row or not row["present"]:
             return
         if not (self._program_ids or self._learner_profile_ids or self._account_ids):
@@ -613,6 +611,144 @@ class FixtureLedger:
                OR pc.lead_teacher_account_id = ANY(%(accounts)s)
                OR pc.created_by_account_id = ANY(%(accounts)s)
         """
+        rooms = conn.execute(
+            "SELECT to_regclass('lms.live_rooms') IS NOT NULL AS present"
+        ).fetchone()
+        if rooms and rooms["present"]:
+            room_filter = (
+                "SELECT r.id FROM lms.live_rooms r "
+                "JOIN lms.class_sessions cs ON cs.id = r.session_id "
+                "JOIN lms.program_classes pc ON pc.id = cs.class_id "
+                "WHERE pc.program_id = ANY(%(programs)s) "
+                "OR r.created_by_account_id = ANY(%(accounts)s)"
+            )
+            conn.execute(
+                f"DELETE FROM lms.live_room_events WHERE room_id IN ({room_filter}) "
+                "OR actor_account_id = ANY(%(accounts)s)",
+                params,
+            )
+            conn.execute(f"DELETE FROM lms.live_rooms WHERE id IN ({room_filter})", params)
+        work = conn.execute(
+            "SELECT to_regclass('lms.submissions') IS NOT NULL AS present"
+        ).fetchone()
+        if work and work["present"]:
+            assignment_filter = (
+                "SELECT a.id FROM lms.assignments a "
+                "JOIN lms.program_classes pc ON pc.id = a.class_id "
+                "WHERE pc.program_id = ANY(%(programs)s) "
+                "OR a.created_by_account_id = ANY(%(accounts)s)"
+            )
+            activity_filter = (
+                "SELECT ac.id FROM lms.activities ac WHERE ac.owner_account_id = ANY(%(accounts)s)"
+            )
+            conn.execute(
+                "DELETE FROM lms.activity_events "
+                f"WHERE assignment_id IN ({assignment_filter}) "
+                f"OR activity_id IN ({activity_filter}) "
+                "OR submission_id IN (SELECT s.id FROM lms.submissions s "
+                f"WHERE s.assignment_id IN ({assignment_filter}) "
+                f"OR s.enrolment_id IN ({enrolment_filter})) "
+                "OR actor_account_id = ANY(%(accounts)s)",
+                params,
+            )
+            conn.execute(
+                f"DELETE FROM lms.submissions WHERE assignment_id IN ({assignment_filter}) "
+                f"OR enrolment_id IN ({enrolment_filter})",
+                params,
+            )
+            conn.execute(f"DELETE FROM lms.assignments WHERE id IN ({assignment_filter})", params)
+            conn.execute(
+                "UPDATE lms.activities SET based_on_version_id = NULL "
+                "WHERE based_on_version_id IN (SELECT v.id FROM lms.activity_versions v "
+                f"WHERE v.activity_id IN ({activity_filter}))",
+                params,
+            )
+            conn.execute(
+                f"DELETE FROM lms.activity_versions WHERE activity_id IN ({activity_filter})",
+                params,
+            )
+            conn.execute(f"DELETE FROM lms.activities WHERE id IN ({activity_filter})", params)
+        reports = conn.execute(
+            "SELECT to_regclass('lms.learner_reports') IS NOT NULL AS present"
+        ).fetchone()
+        if reports and reports["present"]:
+            report_filter = (
+                "SELECT lr.id FROM lms.learner_reports lr "
+                f"WHERE lr.enrolment_id IN ({enrolment_filter}) "
+                "OR lr.created_by_account_id = ANY(%(accounts)s)"
+            )
+            conn.execute(
+                f"DELETE FROM lms.report_events WHERE report_id IN ({report_filter}) "
+                "OR actor_account_id = ANY(%(accounts)s)",
+                params,
+            )
+            # Later versions point at earlier ones: clear the links, then delete.
+            conn.execute(
+                "UPDATE lms.learner_reports SET previous_report_id = NULL "
+                f"WHERE id IN ({report_filter})",
+                params,
+            )
+            conn.execute(f"DELETE FROM lms.learner_reports WHERE id IN ({report_filter})", params)
+        reflections = conn.execute(
+            "SELECT to_regclass('lms.teacher_reflections') IS NOT NULL AS present"
+        ).fetchone()
+        if reflections and reflections["present"]:
+            conn.execute(
+                "DELETE FROM lms.teacher_reflections WHERE author_account_id = ANY(%(accounts)s) "
+                f"OR enrolment_id IN ({enrolment_filter})",
+                params,
+            )
+        assessments = conn.execute(
+            "SELECT to_regclass('lms.project_assessments') IS NOT NULL AS present"
+        ).fetchone()
+        if assessments and assessments["present"]:
+            assessment_filter = (
+                "SELECT pa.id FROM lms.project_assessments pa "
+                f"WHERE pa.enrolment_id IN ({enrolment_filter}) "
+                "OR pa.recorded_by_account_id = ANY(%(accounts)s) "
+                "OR pa.followed_up_by_account_id = ANY(%(accounts)s)"
+            )
+            rubric_filter = (
+                "SELECT r.id FROM lms.rubrics r WHERE r.created_by_account_id = ANY(%(accounts)s)"
+            )
+            conn.execute(
+                "DELETE FROM lms.assessment_events "
+                f"WHERE assessment_id IN ({assessment_filter}) "
+                f"OR rubric_id IN ({rubric_filter}) "
+                "OR actor_account_id = ANY(%(accounts)s)",
+                params,
+            )
+            conn.execute(
+                "DELETE FROM lms.project_assessment_ratings "
+                f"WHERE assessment_id IN ({assessment_filter})",
+                params,
+            )
+            conn.execute(
+                f"DELETE FROM lms.project_assessments WHERE id IN ({assessment_filter})", params
+            )
+            conn.execute(
+                f"DELETE FROM lms.rubric_criteria WHERE rubric_id IN ({rubric_filter})", params
+            )
+            conn.execute(f"DELETE FROM lms.rubrics WHERE id IN ({rubric_filter})", params)
+        observations = conn.execute(
+            "SELECT to_regclass('lms.learner_observations') IS NOT NULL AS present"
+        ).fetchone()
+        if observations and observations["present"]:
+            observation_filter = (
+                "SELECT lo.id FROM lms.learner_observations lo "
+                f"WHERE lo.enrolment_id IN ({enrolment_filter}) "
+                "OR lo.recorded_by_account_id = ANY(%(accounts)s) "
+                "OR lo.followed_up_by_account_id = ANY(%(accounts)s)"
+            )
+            conn.execute(
+                "DELETE FROM lms.observation_events "
+                f"WHERE observation_id IN ({observation_filter}) "
+                "OR actor_account_id = ANY(%(accounts)s)",
+                params,
+            )
+            conn.execute(
+                f"DELETE FROM lms.learner_observations WHERE id IN ({observation_filter})", params
+            )
         attendance = conn.execute(
             "SELECT to_regclass('lms.attendance_records') IS NOT NULL AS present"
         ).fetchone()

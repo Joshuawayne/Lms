@@ -13,7 +13,10 @@ from fastapi.testclient import TestClient
 from app.bootstrap import create_app
 from app.config import Settings
 from app.infrastructure.database.connection import AsyncConnectionFactory
+from app.modules.activities.infrastructure.postgres import PostgresActivityRepository
+from app.modules.assessments.infrastructure.postgres import PostgresObservationRepository
 from app.modules.attendance.infrastructure.postgres import PostgresAttendanceRepository
+from app.modules.guidance.infrastructure.postgres import PostgresReflectionRepository
 from app.modules.identity.infrastructure.in_memory import (
     FakeIdentityProvider,
     FakeProviderUser,
@@ -23,6 +26,7 @@ from app.modules.identity.infrastructure.postgres import (
     PostgresAuthRateLimiter,
     PostgresIdentityRepository,
 )
+from app.modules.live_classes.infrastructure.postgres import PostgresLiveClassRepository
 from app.modules.people.infrastructure.postgres import (
     PostgresFamilyPortalRepository,
     PostgresPublicLegalDocumentRepository,
@@ -34,6 +38,8 @@ from app.modules.programs.infrastructure.postgres import (
     PostgresApplicationRepository,
     PostgresProgramRepository,
 )
+from app.modules.reports.infrastructure.postgres import PostgresReportRepository
+from app.modules.submissions.infrastructure.postgres import PostgresSubmissionRepository
 
 from .fixture_ledger import FixtureLedger
 
@@ -46,8 +52,14 @@ def build_admin_app(
     portal_factory: AsyncConnectionFactory,
     provider: FakeIdentityProvider,
 ) -> TestClient:
+    # These workflow suites sign in many times within a minute; the sign-in rate limit itself is
+    # covered by the identity tests, so it is raised here to keep suites independent of timing.
     settings = Settings(
-        _env_file=None, environment="test", public_app_url=ORIGIN, cors_origins=[ORIGIN]
+        _env_file=None,
+        environment="test",
+        public_app_url=ORIGIN,
+        cors_origins=[ORIGIN],
+        auth_rate_limit=10_000,
     )
     app = create_app(
         settings=settings,
@@ -61,6 +73,12 @@ def build_admin_app(
         family_portal_repository=PostgresFamilyPortalRepository(portal_factory),
         class_enrolment_repository=PostgresClassEnrolmentRepository(portal_factory),
         attendance_repository=PostgresAttendanceRepository(portal_factory),
+        observation_repository=PostgresObservationRepository(portal_factory),
+        reflection_repository=PostgresReflectionRepository(portal_factory),
+        report_repository=PostgresReportRepository(portal_factory),
+        activity_repository=PostgresActivityRepository(portal_factory),
+        submission_repository=PostgresSubmissionRepository(portal_factory),
+        live_class_repository=PostgresLiveClassRepository(portal_factory),
     )
     return TestClient(app)
 

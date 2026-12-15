@@ -2059,9 +2059,7 @@ def test_admin_portal_inbox_catalogue_and_overview_reads(
         )
     )
 
-    with _build_db_backed_app(
-        database_target, api_factory, portal_factory, provider
-    ) as client:
+    with _build_db_backed_app(database_target, api_factory, portal_factory, provider) as client:
         # Sign in global admin
         admin_headers = _sign_in_session(client, email=admin_email, verify_totp_code="123456")
 
@@ -2132,6 +2130,5 @@ def test_admin_portal_inbox_catalogue_and_overview_reads(
         assert str(prog1_id) in scoped_pids
         assert str(prog2_id) not in scoped_pids
 
-        # Scoped admin GET /api/v1/admin/applications is forbidden (requires global admin:applications:match)
+        # Scoped admin GET /api/v1/admin/applications is forbidden (needs global match capability)
         assert client.get("/api/v1/admin/applications", headers=scoped_headers).status_code == 403
-

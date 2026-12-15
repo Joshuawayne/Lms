@@ -20,8 +20,14 @@ from app.infrastructure.database.connection import (
     create_connection_factory,
     create_portal_connection_factory,
 )
+from app.modules.activities.application.ports import ActivityRepositoryPort
+from app.modules.activities.infrastructure.postgres import PostgresActivityRepository
+from app.modules.assessments.application.ports import ObservationRepositoryPort
+from app.modules.assessments.infrastructure.postgres import PostgresObservationRepository
 from app.modules.attendance.application.ports import AttendanceRepositoryPort
 from app.modules.attendance.infrastructure.postgres import PostgresAttendanceRepository
+from app.modules.guidance.application.ports import ReflectionRepositoryPort
+from app.modules.guidance.infrastructure.postgres import PostgresReflectionRepository
 from app.modules.identity.application.errors import AuthServiceUnavailableError
 from app.modules.identity.application.ports import (
     AuthRateLimiterPort,
@@ -36,6 +42,8 @@ from app.modules.identity.infrastructure.postgres import (
     PostgresIdentityRepository,
 )
 from app.modules.identity.infrastructure.supabase_auth import SupabaseAuthAdapter
+from app.modules.live_classes.application.ports import LiveClassRepositoryPort
+from app.modules.live_classes.infrastructure.postgres import PostgresLiveClassRepository
 from app.modules.people.application.errors import PeopleServiceUnavailableError
 from app.modules.people.application.ports import (
     FamilyPortalRepositoryPort,
@@ -58,6 +66,10 @@ from app.modules.programs.infrastructure.postgres import (
     PostgresApplicationRepository,
     PostgresProgramRepository,
 )
+from app.modules.reports.application.ports import ReportRepositoryPort
+from app.modules.reports.infrastructure.postgres import PostgresReportRepository
+from app.modules.submissions.application.ports import SubmissionRepositoryPort
+from app.modules.submissions.infrastructure.postgres import PostgresSubmissionRepository
 from app.shared.application.database_probe import DatabaseProbe
 
 
@@ -74,6 +86,12 @@ def create_app(
     family_portal_repository: FamilyPortalRepositoryPort | None = None,
     class_enrolment_repository: ClassEnrolmentRepositoryPort | None = None,
     attendance_repository: AttendanceRepositoryPort | None = None,
+    observation_repository: ObservationRepositoryPort | None = None,
+    reflection_repository: ReflectionRepositoryPort | None = None,
+    report_repository: ReportRepositoryPort | None = None,
+    activity_repository: ActivityRepositoryPort | None = None,
+    submission_repository: SubmissionRepositoryPort | None = None,
+    live_class_repository: LiveClassRepositoryPort | None = None,
 ) -> FastAPI:
     settings = settings if settings is not None else Settings()
     if settings.database_url is not None:
@@ -112,6 +130,18 @@ def create_app(
             class_enrolment_repository = PostgresClassEnrolmentRepository(portal_factory)
         if attendance_repository is None:
             attendance_repository = PostgresAttendanceRepository(portal_factory)
+        if observation_repository is None:
+            observation_repository = PostgresObservationRepository(portal_factory)
+        if reflection_repository is None:
+            reflection_repository = PostgresReflectionRepository(portal_factory)
+        if report_repository is None:
+            report_repository = PostgresReportRepository(portal_factory)
+        if activity_repository is None:
+            activity_repository = PostgresActivityRepository(portal_factory)
+        if submission_repository is None:
+            submission_repository = PostgresSubmissionRepository(portal_factory)
+        if live_class_repository is None:
+            live_class_repository = PostgresLiveClassRepository(portal_factory)
 
     if (
         settings.supabase_url is not None
@@ -166,6 +196,12 @@ def create_app(
     app.state.family_portal_repository = family_portal_repository
     app.state.class_enrolment_repository = class_enrolment_repository
     app.state.attendance_repository = attendance_repository
+    app.state.observation_repository = observation_repository
+    app.state.reflection_repository = reflection_repository
+    app.state.report_repository = report_repository
+    app.state.activity_repository = activity_repository
+    app.state.submission_repository = submission_repository
+    app.state.live_class_repository = live_class_repository
 
     @app.exception_handler(ApiProblem)
     async def handle_problem(request: Request, error: ApiProblem) -> JSONResponse:

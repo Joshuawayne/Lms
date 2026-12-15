@@ -333,6 +333,7 @@ class AuthorizePortalCapabilityUseCase:
                 "admin:classes:write",
                 "admin:enrolments:write",
                 "admin:attendance:write",
+                "admin:reports:review",
             }
             if (
                 any(cap in global_admin_capabilities for cap in admin_matching)
