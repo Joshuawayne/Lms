@@ -39,15 +39,19 @@ class SignInRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: str = Field(
-        min_length=5,
+        min_length=3,
         max_length=254,
-        pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$",
-        description="Account email address.",
+        pattern=r"^([^@\s]+@[^@\s]+\.[^@\s]+|[A-Za-z][A-Za-z0-9._-]{2,29})$",
+        description="Account email address, or a learner's username.",
     )
     password: str = Field(
         min_length=8,
         max_length=256,
         description="Account password (never logged or echoed in error responses).",
+    )
+    shared_device: bool = Field(
+        default=False,
+        description="Signing in on a shared device: shorter session and nothing remembered.",
     )
 
     @field_validator("email", mode="before")

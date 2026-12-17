@@ -27,6 +27,8 @@ from app.modules.identity.infrastructure.postgres import (
     PostgresIdentityRepository,
 )
 from app.modules.live_classes.infrastructure.postgres import PostgresLiveClassRepository
+from app.modules.notifications.infrastructure.postgres import PostgresNotificationRepository
+from app.modules.people.infrastructure.parent_postgres import PostgresParentPortalRepository
 from app.modules.people.infrastructure.postgres import (
     PostgresFamilyPortalRepository,
     PostgresPublicLegalDocumentRepository,
@@ -39,6 +41,7 @@ from app.modules.programs.infrastructure.postgres import (
     PostgresProgramRepository,
 )
 from app.modules.reports.infrastructure.postgres import PostgresReportRepository
+from app.modules.skills.infrastructure.postgres import PostgresSkillRepository
 from app.modules.submissions.infrastructure.postgres import PostgresSubmissionRepository
 
 from .fixture_ledger import FixtureLedger
@@ -51,6 +54,8 @@ def build_admin_app(
     api_factory: AsyncConnectionFactory,
     portal_factory: AsyncConnectionFactory,
     provider: FakeIdentityProvider,
+    *,
+    email_webhook_secret: str | None = None,
 ) -> TestClient:
     # These workflow suites sign in many times within a minute; the sign-in rate limit itself is
     # covered by the identity tests, so it is raised here to keep suites independent of timing.
@@ -60,6 +65,8 @@ def build_admin_app(
         public_app_url=ORIGIN,
         cors_origins=[ORIGIN],
         auth_rate_limit=10_000,
+        email_provider="none",
+        email_webhook_secret=email_webhook_secret,
     )
     app = create_app(
         settings=settings,
@@ -79,6 +86,9 @@ def build_admin_app(
         activity_repository=PostgresActivityRepository(portal_factory),
         submission_repository=PostgresSubmissionRepository(portal_factory),
         live_class_repository=PostgresLiveClassRepository(portal_factory),
+        parent_portal_repository=PostgresParentPortalRepository(portal_factory, api_factory),
+        notification_repository=PostgresNotificationRepository(portal_factory),
+        skill_repository=PostgresSkillRepository(portal_factory),
     )
     return TestClient(app)
 

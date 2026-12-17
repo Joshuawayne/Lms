@@ -628,6 +628,35 @@ class FixtureLedger:
                 params,
             )
             conn.execute(f"DELETE FROM lms.live_rooms WHERE id IN ({room_filter})", params)
+        skills = conn.execute(
+            "SELECT to_regclass('lms.program_skills') IS NOT NULL AS present"
+        ).fetchone()
+        if skills and skills["present"]:
+            program_skills = (
+                "SELECT ps.id FROM lms.program_skills ps WHERE ps.program_id = ANY(%(programs)s)"
+            )
+            conn.execute(
+                "DELETE FROM lms.activity_skill_tags "
+                f"WHERE skill_id IN ({program_skills}) "
+                "OR tagged_by_account_id = ANY(%(accounts)s) "
+                "OR activity_id IN (SELECT ac.id FROM lms.activities ac "
+                "WHERE ac.owner_account_id = ANY(%(accounts)s))",
+                params,
+            )
+            conn.execute(
+                "DELETE FROM lms.skill_changes WHERE program_id = ANY(%(programs)s) "
+                "OR proposed_by_account_id = ANY(%(accounts)s) "
+                "OR decided_by_account_id = ANY(%(accounts)s)",
+                params,
+            )
+            conn.execute(
+                "DELETE FROM lms.skill_meetings WHERE program_id = ANY(%(programs)s) "
+                "OR recorded_by_account_id = ANY(%(accounts)s)",
+                params,
+            )
+            conn.execute(
+                "DELETE FROM lms.program_skills WHERE program_id = ANY(%(programs)s)", params
+            )
         work = conn.execute(
             "SELECT to_regclass('lms.submissions') IS NOT NULL AS present"
         ).fetchone()
@@ -651,6 +680,35 @@ class FixtureLedger:
                 "OR actor_account_id = ANY(%(accounts)s)",
                 params,
             )
+            core = conn.execute(
+                "SELECT to_regclass('lms.learning_events') IS NOT NULL AS present"
+            ).fetchone()
+            if core and core["present"]:
+                for table in ("learning_events", "learner_drafts", "portfolio_items"):
+                    column = "assignment_id" if table == "learner_drafts" else None
+                    where = (
+                        f"assignment_id IN ({assignment_filter}) "
+                        f"OR enrolment_id IN ({enrolment_filter})"
+                        if column
+                        else f"enrolment_id IN ({enrolment_filter}) "
+                        f"OR assignment_id IN ({assignment_filter}) "
+                        "OR submission_id IN (SELECT s.id FROM lms.submissions s "
+                        f"WHERE s.assignment_id IN ({assignment_filter}) "
+                        f"OR s.enrolment_id IN ({enrolment_filter}))"
+                    )
+                    if table == "portfolio_items":
+                        where = (
+                            "submission_id IN (SELECT s.id FROM lms.submissions s "
+                            f"WHERE s.assignment_id IN ({assignment_filter}) "
+                            f"OR s.enrolment_id IN ({enrolment_filter}))"
+                        )
+                    conn.execute(f"DELETE FROM lms.{table} WHERE {where}", params)
+                conn.execute(
+                    "DELETE FROM lms.learner_goals WHERE learner_profile_id IN "
+                    "(SELECT e.learner_profile_id FROM lms.enrolments e "
+                    f"WHERE e.id IN ({enrolment_filter}))",
+                    params,
+                )
             conn.execute(
                 f"DELETE FROM lms.submissions WHERE assignment_id IN ({assignment_filter}) "
                 f"OR enrolment_id IN ({enrolment_filter})",
@@ -961,6 +1019,14 @@ class FixtureLedger:
                 )
 
             if self._guardian_profile_ids:
+                invitations = conn.execute(
+                    "SELECT to_regclass('lms.guardian_invitations') IS NOT NULL AS present"
+                ).fetchone()
+                if invitations and invitations["present"]:
+                    conn.execute(
+                        "DELETE FROM lms.guardian_invitations WHERE guardian_profile_id = ANY(%s)",
+                        (self._guardian_profile_ids,),
+                    )
                 conn.execute(
                     "DELETE FROM lms.guardian_profiles WHERE id = ANY(%s)",
                     (self._guardian_profile_ids,),
@@ -968,6 +1034,14 @@ class FixtureLedger:
                 self._guardian_profile_ids.clear()
 
             if self._learner_profile_ids:
+                logins = conn.execute(
+                    "SELECT to_regclass('lms.learner_logins') IS NOT NULL AS present"
+                ).fetchone()
+                if logins and logins["present"]:
+                    conn.execute(
+                        "DELETE FROM lms.learner_logins WHERE learner_profile_id = ANY(%s)",
+                        (self._learner_profile_ids,),
+                    )
                 conn.execute(
                     "DELETE FROM lms.learner_profiles WHERE id = ANY(%s)",
                     (self._learner_profile_ids,),

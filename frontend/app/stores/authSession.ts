@@ -92,6 +92,26 @@ export const useAuthSessionStore = defineStore('authSession', {
       )
     },
 
+    /** True when an active account holds the learner role (a child's own sign-in). */
+    isActiveLearner(state): boolean {
+      return (
+        state.currentUser?.access_state === 'active'
+        && state.currentUser?.account_status === 'active'
+        && state.currentUser.roles.some(assignment => assignment.role === 'learner')
+        && state.currentUser.allowed_capabilities.includes('learner:portal:access')
+      )
+    },
+
+    /** True when an active account holds a parent role and the school has verified the guardian. */
+    isActiveParent(state): boolean {
+      return (
+        state.currentUser?.access_state === 'active'
+        && state.currentUser?.account_status === 'active'
+        && state.currentUser.roles.some(assignment => assignment.role === 'parent')
+        && state.currentUser.allowed_capabilities.includes('parent:portal:access')
+      )
+    },
+
     /** True when the account requires MFA elevation before accessing protected routes. */
     requiresMfa(state): boolean {
       return (
@@ -237,7 +257,10 @@ export const useAuthSessionStore = defineStore('authSession', {
     },
 
     /** Authenticates with email and password via POST /api/v1/auth/sign-in. */
-    async signIn(api: ApiFetcher, credentials: SignInRequest): Promise<CurrentUserContext> {
+    async signIn(
+      api: ApiFetcher,
+      credentials: Omit<SignInRequest, 'shared_device'> & { shared_device?: boolean },
+    ): Promise<CurrentUserContext> {
       const epoch = this.advanceEpoch()
       this.loading = true
       this.authError = null
@@ -249,6 +272,7 @@ export const useAuthSessionStore = defineStore('authSession', {
           body: {
             email: credentials.email.trim().toLowerCase(),
             password: credentials.password,
+            shared_device: credentials.shared_device ?? false,
           },
           headers: { 'X-CSRF-Token': csrf.csrf_token },
         })

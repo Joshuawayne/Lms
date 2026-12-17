@@ -87,9 +87,14 @@ useHead({ title: 'Content — Jjenga Code Teacher' })
         <h1 class="text-2xl font-heading font-bold text-slate-900">Content</h1>
         <p class="text-sm text-slate-500">Lessons, quizzes, projects, coding and reflection activities. Build once, reuse, assign to a class.</p>
       </div>
-      <UButton v-if="!creating" icon="i-lucide-plus" class="bg-purple-600 hover:bg-purple-700 text-white rounded-lg self-start" data-testid="new-activity" @click="creating = true">
-        New activity
-      </UButton>
+      <div class="flex gap-2 self-start">
+        <UButton to="/teacher/content/skills" icon="i-lucide-network" color="neutral" variant="outline" class="rounded-lg" data-testid="skill-frameworks-link">
+          Skill frameworks
+        </UButton>
+        <UButton v-if="!creating" icon="i-lucide-plus" class="bg-purple-600 hover:bg-purple-700 text-white rounded-lg" data-testid="new-activity" @click="creating = true">
+          New activity
+        </UButton>
+      </div>
     </div>
 
     <form v-if="creating" class="bg-white rounded-2xl border border-purple-200 p-4 flex flex-col sm:flex-row gap-2" @submit.prevent="create">

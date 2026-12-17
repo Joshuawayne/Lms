@@ -8,6 +8,7 @@
   4. Accessible mobile navigation drawer with keyboard ESC handling and focus containment.
 -->
 <script setup lang="ts">
+import NotificationBell from '~/features/notifications/components/NotificationBell.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useAuthSessionStore } from '~/stores/authSession'
 
@@ -61,6 +62,7 @@ const navLinks: { label: string; to: string; icon: string; exact?: boolean }[] =
   { label: 'Programs', to: '/admin/programs', icon: 'i-lucide-book-open' },
   { label: 'Reports', to: '/admin/reports', icon: 'i-lucide-file-check' },
   { label: 'Consents & Legal', to: '/admin/consents', icon: 'i-lucide-file-text' },
+  { label: 'Email delivery', to: '/admin/settings/email-deliveries', icon: 'i-lucide-mail' },
   { label: 'My Account', to: '/admin/account', icon: 'i-lucide-shield-check', exact: true },
 ]
 
@@ -75,10 +77,12 @@ const routeLabels: Record<string, string> = {
   classes: 'Classes',
   schedules: 'Sessions',
   reports: 'Reports',
+  settings: 'Settings',
+  'email-deliveries': 'Email delivery',
 }
 
 // Intermediate paths that have no page of their own: shown as text, not links.
-const UNLINKED_CRUMBS = [/^\/admin\/classes$/, /^\/admin\/schedules$/, /^\/admin\/programs\/[0-9a-f-]{36}$/i]
+const UNLINKED_CRUMBS = [/^\/admin\/settings$/, /^\/admin\/classes$/, /^\/admin\/schedules$/, /^\/admin\/programs\/[0-9a-f-]{36}$/i]
 
 function isNavActive(to: string, exact = false): boolean {
   if (exact || to === '/admin') {
@@ -298,6 +302,7 @@ async function handleSignOut(scope: 'local' | 'global' = 'local') {
 
         <!-- Expiry alert & Profile shortcuts -->
         <div class="flex items-center gap-3">
+          <NotificationBell />
           <!-- Idle timeout warning badge -->
           <div
             v-if="isNearExpiry"

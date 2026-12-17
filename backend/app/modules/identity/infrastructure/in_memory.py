@@ -16,6 +16,7 @@ from app.modules.identity.application.errors import (
     AccountRevokedError,
     AccountSuspendedError,
     AuthServiceUnavailableError,
+    IdentityEmailTakenError,
     InvalidCredentialsError,
     MfaVerificationFailedError,
     UnauthenticatedError,
@@ -93,6 +94,30 @@ class FakeIdentityProvider(IdentityProviderPort):
         self.users_by_email[normalized] = user
         self.users_by_id[user.supabase_user_id] = user
         return user
+
+    async def create_password_user(
+        self, *, email: str, password: str, display_name: str
+    ) -> uuid.UUID:
+        normalized = email.strip().lower()
+        if normalized in self.users_by_email:
+            raise IdentityEmailTakenError()
+        user = FakeProviderUser(
+            supabase_user_id=uuid.uuid4(),
+            email=normalized,
+            password=password,
+            display_name=display_name,
+        )
+        self.register_user(user)
+        return user.supabase_user_id
+
+    async def delete_user(self, supabase_user_id: uuid.UUID) -> None:
+        user = self.users_by_id.pop(supabase_user_id, None)
+        if user is not None:
+            self.users_by_email.pop(user.email, None)
+
+    async def update_user_password(self, supabase_user_id: uuid.UUID, password: str) -> None:
+        user = self.users_by_id[supabase_user_id]
+        user.password = password
 
     def _issue_session(
         self,

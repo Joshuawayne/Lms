@@ -44,14 +44,28 @@ def set_pre_session_csrf_cookie(
     )
 
 
+SHARED_DEVICE_COOKIE = "jjenga_shared_device"
+
+
+def is_shared_device(request: Request) -> bool:
+    """True when this browser signed in with "shared device" ticked."""
+    return request.cookies.get(SHARED_DEVICE_COOKIE) == "1"
+
+
 def set_session_cookies(
     response: Response,
     settings: Settings,
     *,
     raw_session_token: str,
     raw_csrf_token: str,
+    persistent: bool = True,
 ) -> None:
-    """Set the opaque HttpOnly session cookie and its matching CSRF digest cookie."""
+    """Set the opaque HttpOnly session cookie and its matching CSRF digest cookie.
+
+    ``persistent=False`` (a shared device) sets browser-session cookies that end when the browser
+    closes, as well as on the shorter server-side timeout.
+    """
+    max_age = settings.session_absolute_timeout_seconds if persistent else None
     apply_no_store_headers(response)
     response.set_cookie(
         key=settings.session_cookie_name,
@@ -60,7 +74,7 @@ def set_session_cookies(
         secure=settings.cookie_secure,
         samesite="lax",
         path="/",
-        max_age=settings.session_absolute_timeout_seconds,
+        max_age=max_age,
     )
     response.set_cookie(
         key=settings.csrf_cookie_name,
@@ -69,8 +83,19 @@ def set_session_cookies(
         secure=settings.cookie_secure,
         samesite="lax",
         path="/",
-        max_age=settings.session_absolute_timeout_seconds,
+        max_age=max_age,
     )
+    if persistent:
+        response.delete_cookie(key=SHARED_DEVICE_COOKIE, path="/")
+    else:
+        response.set_cookie(
+            key=SHARED_DEVICE_COOKIE,
+            value="1",
+            httponly=True,
+            secure=settings.cookie_secure,
+            samesite="lax",
+            path="/",
+        )
 
 
 def clear_auth_cookies(response: Response, settings: Settings) -> None:
@@ -90,6 +115,7 @@ def clear_auth_cookies(response: Response, settings: Settings) -> None:
         samesite="lax",
         path="/",
     )
+    response.delete_cookie(key=SHARED_DEVICE_COOKIE, path="/")
 
 
 def enforce_allowed_origin(request: Request, settings: Settings) -> None:

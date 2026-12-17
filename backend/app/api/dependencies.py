@@ -17,6 +17,8 @@ from app.modules.identity.application.ports import (
     TokenCipherPort,
 )
 from app.modules.live_classes.application.ports import LiveClassRepositoryPort
+from app.modules.notifications.application.ports import NotificationRepositoryPort
+from app.modules.people.application.parent_portal import ParentPortalRepositoryPort
 from app.modules.people.application.ports import (
     FamilyPortalRepositoryPort,
     PublicLegalDocumentRepositoryPort,
@@ -27,6 +29,7 @@ from app.modules.programs.application.ports import (
     ProgramRepository,
 )
 from app.modules.reports.application.ports import ReportRepositoryPort
+from app.modules.skills.application.ports import SkillRepositoryPort
 from app.modules.submissions.application.ports import SubmissionRepositoryPort
 from app.shared.application.database_probe import DatabaseProbe
 
@@ -216,3 +219,41 @@ def get_live_class_repository(request: Request) -> LiveClassRepositoryPort:
             detail="Live class repository is not configured.",
         )
     return cast(LiveClassRepositoryPort, repo)
+
+
+def get_parent_portal_repository(request: Request) -> ParentPortalRepositoryPort:
+    repo = getattr(request.app.state, "parent_portal_repository", None)
+    if repo is None:
+        raise ApiProblem(
+            status=503,
+            title="Service Unavailable",
+            detail="Parent portal repository is not configured.",
+        )
+    return cast(ParentPortalRepositoryPort, repo)
+
+
+def get_notification_repository(request: Request) -> NotificationRepositoryPort:
+    repo = getattr(request.app.state, "notification_repository", None)
+    if repo is None:
+        raise ApiProblem(
+            status=503,
+            title="Service Unavailable",
+            detail="Notification repository is not configured.",
+        )
+    return cast(NotificationRepositoryPort, repo)
+
+
+def get_token_cipher_optional(request: Request) -> TokenCipherPort | None:
+    """The secret cipher, or None when no encryption key is configured."""
+    return cast("TokenCipherPort | None", getattr(request.app.state, "token_cipher", None))
+
+
+def get_skill_repository(request: Request) -> SkillRepositoryPort:
+    repo = getattr(request.app.state, "skill_repository", None)
+    if repo is None:
+        raise ApiProblem(
+            status=503,
+            title="Service Unavailable",
+            detail="Skill repository is not configured.",
+        )
+    return cast(SkillRepositoryPort, repo)

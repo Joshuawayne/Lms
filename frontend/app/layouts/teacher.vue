@@ -6,6 +6,7 @@
   /teacher use the `teacher` middleware; the server enforces the teacher role and class leadership.
 -->
 <script setup lang="ts">
+import NotificationBell from '~/features/notifications/components/NotificationBell.vue'
 import { computed, ref } from 'vue'
 import { useAuthSessionStore } from '~/stores/authSession'
 
@@ -55,6 +56,7 @@ const NAV: { to: string, label: string, exact?: boolean }[] = [
         </div>
         <div class="flex items-center gap-3 min-w-0">
           <span class="hidden sm:block text-xs text-slate-500 truncate max-w-[14rem]">{{ teacherName }}</span>
+          <NotificationBell />
           <UButton
             size="xs"
             color="neutral"

@@ -216,3 +216,19 @@ class ClientDisconnectedError(IdentityError):
 
     def __init__(self, message: str = "Client disconnected before request completion.") -> None:
         super().__init__(message)
+
+
+class IdentityEmailTakenError(IdentityError):
+    """Raised when a new sign-in identity is requested for an email that already has one."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "An account with this email already exists. Sign in instead, or ask the school to help."
+        )
+
+
+class IdentityPasswordRejectedError(IdentityError):
+    """Raised when the identity provider refuses the chosen password."""
+
+    def __init__(self, message: str = "Choose a stronger password.") -> None:
+        super().__init__(message)

@@ -20,6 +20,8 @@ from pydantic import SecretStr
 from app.modules.identity.application.errors import (
     AuthRateLimitExceededError,
     AuthServiceUnavailableError,
+    IdentityEmailTakenError,
+    IdentityPasswordRejectedError,
     InvalidCredentialsError,
     JwtClaimsError,
     MfaVerificationFailedError,
@@ -399,3 +401,78 @@ class SupabaseAuthAdapter(IdentityProviderPort):
             email_verified=email_verified,
             display_name=_parse_user_metadata_name(data),
         )
+
+    def _admin_headers(self) -> dict[str, str]:
+        if self._secret_key is None:
+            raise AuthServiceUnavailableError(
+                "LMS_SUPABASE_SECRET_KEY is required to create invited accounts."
+            )
+        secret_val = self._secret_key.get_secret_value()
+        return {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "apikey": secret_val,
+            "Authorization": f"Bearer {secret_val}",
+        }
+
+    async def create_password_user(
+        self, *, email: str, password: str, display_name: str
+    ) -> uuid.UUID:
+        """Create a confirmed email/password identity for an invited parent (Admin API)."""
+        response = await self._request(
+            "POST",
+            "/admin/users",
+            headers=self._admin_headers(),
+            json_body={
+                "email": email,
+                "password": password,
+                "email_confirm": True,
+                "user_metadata": {"full_name": display_name},
+            },
+        )
+        if response.status_code in {200, 201}:
+            data = response.json()
+            returned = data.get("id") if isinstance(data, dict) else None
+            if not isinstance(returned, str):
+                raise AuthServiceUnavailableError()
+            return uuid.UUID(returned)
+        body: dict[str, Any] = {}
+        try:
+            parsed = response.json()
+            body = parsed if isinstance(parsed, dict) else {}
+        except ValueError:
+            body = {}
+        code = str(body.get("error_code") or body.get("code") or "")
+        message = str(body.get("msg") or body.get("message") or "")
+        if code == "email_exists" or "already" in message.lower():
+            raise IdentityEmailTakenError()
+        if code == "weak_password" or "password" in message.lower():
+            raise IdentityPasswordRejectedError(message or "Choose a stronger password.")
+        raise AuthServiceUnavailableError()
+
+    async def delete_user(self, supabase_user_id: uuid.UUID) -> None:
+        """Remove an identity created moments ago when the LMS account could not be made."""
+        await self._request(
+            "DELETE", f"/admin/users/{supabase_user_id}", headers=self._admin_headers()
+        )
+
+    async def update_user_password(self, supabase_user_id: uuid.UUID, password: str) -> None:
+        """Set a new password for an identity (a parent resetting their child's sign-in)."""
+        response = await self._request(
+            "PUT",
+            f"/admin/users/{supabase_user_id}",
+            headers=self._admin_headers(),
+            json_body={"password": password},
+        )
+        if response.status_code in {200, 201}:
+            return
+        message = ""
+        try:
+            parsed = response.json()
+            if isinstance(parsed, dict):
+                message = str(parsed.get("msg") or parsed.get("message") or "")
+        except ValueError:
+            message = ""
+        if response.status_code in {400, 422}:
+            raise IdentityPasswordRejectedError(message or "Choose a stronger password.")
+        raise AuthServiceUnavailableError()

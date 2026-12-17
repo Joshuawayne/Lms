@@ -13,6 +13,7 @@ import { useActivityDraft } from '~/features/activities/builder/composables/useA
 import ActivityPlayer from '~/features/activities/player/components/ActivityPlayer.vue'
 import { CATEGORY_LABELS } from '~/features/activities/blocks/registry'
 import { asBlocks } from '~/features/activities/blocks/types'
+import SkillTagger from '~/features/skills/components/SkillTagger.vue'
 import { apiErrorDetail, formatShortDay } from '~/features/assessments/composables/useObservationFramework'
 
 definePageMeta({
@@ -29,7 +30,7 @@ const { $api } = useNuxtApp()
 const activityId = String(route.params.activityId)
 const { activity, title, summary, category, blocks, state, error, load, publish } = useActivityDraft(activityId)
 
-const tab = ref<'edit' | 'preview' | 'versions'>('edit')
+const tab = ref<'edit' | 'preview' | 'skills' | 'versions'>('edit')
 const previewVersion = ref<string | null>(null)
 const publishing = ref(false)
 const notice = ref<string | null>(null)
@@ -47,6 +48,8 @@ const assignError = ref<string | null>(null)
 
 const canEdit = computed(() => activity.value?.can_edit ?? false)
 const versions = computed(() => activity.value?.versions ?? [])
+// Tag the parts teachers will assign: the draft when they can edit it, else the latest version.
+const tagBlocks = computed(() => (canEdit.value ? blocks.value : asBlocks(versions.value[0]?.blocks ?? [])))
 const playing = computed(() => {
   if (canEdit.value && !previewVersion.value) return { title: title.value, blocks: blocks.value }
   const v = versions.value.find(x => x.id === previewVersion.value) ?? versions.value[0]
@@ -187,8 +190,8 @@ useHead({ title: computed(() => `${title.value || activity.value?.versions[0]?.t
       </form>
 
       <div class="flex gap-1 border-b border-slate-200">
-        <button v-for="t in (canEdit ? ['edit', 'preview', 'versions'] as const : ['preview', 'versions'] as const)" :key="t" type="button" class="px-3 py-2 text-sm font-semibold border-b-2 -mb-px" :class="tab === t ? 'border-purple-600 text-purple-700' : 'border-transparent text-slate-500'" :data-testid="`tab-${t}`" @click="tab = t">
-          {{ t === 'edit' ? 'Build' : t === 'preview' ? 'Preview' : `Versions (${versions.length})` }}
+        <button v-for="t in (canEdit ? ['edit', 'preview', 'skills', 'versions'] as const : ['preview', 'skills', 'versions'] as const)" :key="t" type="button" class="px-3 py-2 text-sm font-semibold border-b-2 -mb-px" :class="tab === t ? 'border-purple-600 text-purple-700' : 'border-transparent text-slate-500'" :data-testid="`tab-${t}`" @click="tab = t">
+          {{ t === 'edit' ? 'Build' : t === 'preview' ? 'Preview' : t === 'skills' ? 'Skills' : `Versions (${versions.length})` }}
         </button>
       </div>
 
@@ -202,6 +205,8 @@ useHead({ title: computed(() => `${title.value || activity.value?.versions[0]?.t
         <ActivityPlayer v-if="playing && playing.blocks.length" :blocks="playing.blocks" :title="playing.title" reveal-answers />
         <p v-else class="text-sm text-slate-500">Nothing to preview yet.</p>
       </div>
+
+      <SkillTagger v-else-if="tab === 'skills'" :activity-id="activityId" :blocks="tagBlocks" class="max-w-3xl" />
 
       <ul v-else-if="tab === 'versions'" class="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
         <li v-if="!versions.length" class="p-4 text-sm text-slate-500">Not published yet. Publishing creates version 1; later changes become version 2, and so on.</li>

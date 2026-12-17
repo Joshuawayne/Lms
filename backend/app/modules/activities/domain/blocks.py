@@ -373,3 +373,37 @@ def validate_answers(blocks: tuple[Block, ...], answers: Any) -> dict[str, Any]:
 def blocks_from_stored(raw: list[dict[str, Any]] | None) -> tuple[Block, ...]:
     """Blocks read back from storage were validated on write; map them without re-validating."""
     return tuple(Block(b["id"], BlockType(b["type"]), dict(b.get("data") or {})) for b in raw or [])
+
+
+def for_learner(blocks: tuple[Block, ...]) -> list[dict[str, Any]]:
+    """Blocks as a learner receives them: answer keys and their explanations stay on the server."""
+    out: list[dict[str, Any]] = []
+    for b in blocks:
+        data = dict(b.data)
+        if b.type is BlockType.QUESTION:
+            data.pop("correct_option_id", None)
+            data.pop("feedback", None)
+        out.append({"id": b.id, "type": b.type.value, "data": data})
+    return out
+
+
+def check_for_learner(
+    blocks: tuple[Block, ...], answers: dict[str, Any]
+) -> dict[str, dict[str, Any]]:
+    """Per-question "check my answer" for a learner.
+
+    Only choice questions with a known correct option are checked. The teacher's explanation is
+    returned with every checked answer, right or wrong, because explaining helps either way.
+    """
+    results: dict[str, dict[str, Any]] = {}
+    for block in blocks:
+        if block.type is not BlockType.QUESTION or block.id not in answers:
+            continue
+        correct = block.data.get("correct_option_id")
+        if block.data.get("kind") != "single_choice" or correct is None:
+            continue
+        results[block.id] = {
+            "correct": answers[block.id] == correct,
+            "feedback": block.data.get("feedback"),
+        }
+    return results

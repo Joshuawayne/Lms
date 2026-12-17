@@ -24,6 +24,7 @@ from app.modules.identity.api.cookies import (
     apply_no_store_headers,
     clear_auth_cookies,
     enforce_allowed_origin,
+    is_shared_device,
     resolve_client_ip,
     set_pre_session_csrf_cookie,
     set_session_cookies,
@@ -166,17 +167,36 @@ async def sign_in(
     try:
         enforce_allowed_origin(request, settings)
         use_case = SignInUseCase(provider, repository, cipher, rate_limiter)
+        # Learners sign in with a username; their identity uses an internal address.
+        identifier = payload.email.strip().lower()
+        if "@" not in identifier:
+            identifier = f"{identifier}@{settings.learner_login_domain}"
+        shared = payload.shared_device
         result = await use_case.execute(
             SignInCommand(
-                email=payload.email,
+                email=identifier,
                 password=payload.password,
                 csrf_header_token=request.headers.get(CSRF_HEADER_NAME),
                 csrf_cookie_hash=request.cookies.get(settings.csrf_cookie_name),
                 client_ip=resolve_client_ip(request, settings),
                 user_agent=request.headers.get("user-agent"),
                 request_id=getattr(request.state, "request_id", None),
-                idle_timeout_seconds=settings.session_idle_timeout_seconds,
-                absolute_timeout_seconds=settings.session_absolute_timeout_seconds,
+                idle_timeout_seconds=(
+                    min(
+                        settings.shared_device_idle_timeout_seconds,
+                        settings.session_idle_timeout_seconds,
+                    )
+                    if shared
+                    else settings.session_idle_timeout_seconds
+                ),
+                absolute_timeout_seconds=(
+                    min(
+                        settings.shared_device_absolute_timeout_seconds,
+                        settings.session_absolute_timeout_seconds,
+                    )
+                    if shared
+                    else settings.session_absolute_timeout_seconds
+                ),
                 rate_limit=settings.auth_rate_limit,
                 rate_window_seconds=settings.auth_rate_window_seconds,
                 is_aborted=request.is_disconnected,
@@ -225,6 +245,7 @@ async def sign_in(
         settings,
         raw_session_token=result.raw_session_token,
         raw_csrf_token=result.raw_csrf_token,
+        persistent=not shared,
     )
     return CurrentUserContextResponse.from_result(result)
 
@@ -240,6 +261,7 @@ async def sign_in(
     },
 )
 async def get_current_user_context(
+    request: Request,
     response: Response,
     settings: Annotated[Settings, Depends(get_settings)],
     current: Annotated[AuthenticatedSessionResult, Depends(_resolve_authenticated_session)],
@@ -250,6 +272,7 @@ async def get_current_user_context(
         settings,
         raw_session_token=current.raw_session_token,
         raw_csrf_token=current.raw_csrf_token,
+        persistent=not is_shared_device(request),
     )
     return CurrentUserContextResponse.from_result(current)
 
@@ -398,6 +421,7 @@ async def verify_mfa_totp(
         settings,
         raw_session_token=rotated.raw_session_token,
         raw_csrf_token=rotated.raw_csrf_token,
+        persistent=not is_shared_device(request),
     )
     return CurrentUserContextResponse.from_result(rotated)
 

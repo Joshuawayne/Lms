@@ -11,14 +11,27 @@ from app.modules.attendance.api.teacher_router import teacher_router
 from app.modules.guidance.api.teacher_router import teacher_reflections_router
 from app.modules.identity.api import admin_router, auth_router, me_router
 from app.modules.live_classes.api.router import live_classes_router
+from app.modules.notifications.api.router import (
+    admin_notifications_router,
+    me_notifications_router,
+    webhooks_router,
+)
 from app.modules.people.api import (
     admin_people_router,
     documents_router,
     me_family_router,
 )
+from app.modules.people.api.learner_router import learner_router
+from app.modules.people.api.parent_router import (
+    admin_invitations_router,
+    parent_router,
+    public_invitations_router,
+)
 from app.modules.programs.api import admin_classes_router
 from app.modules.programs.api import router as programs_router
 from app.modules.reports.api.router import admin_reports_router, teacher_reports_router
+from app.modules.skills.api.router import admin_skills_router, skills_router
+from app.modules.submissions.api.learner_router import learner_work_router
 from app.modules.submissions.api.router import assignments_router
 
 router = APIRouter(prefix="/api/v1")
@@ -41,3 +54,13 @@ router.include_router(admin_reports_router)
 router.include_router(activities_router)
 router.include_router(assignments_router)
 router.include_router(live_classes_router)
+router.include_router(admin_invitations_router)
+router.include_router(public_invitations_router)
+router.include_router(parent_router)
+router.include_router(learner_router)
+router.include_router(learner_work_router)
+router.include_router(skills_router)
+router.include_router(admin_skills_router)
+router.include_router(me_notifications_router)
+router.include_router(webhooks_router)
+router.include_router(admin_notifications_router)

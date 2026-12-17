@@ -147,6 +147,10 @@ useHead({
       <div class="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div class="space-y-1">
           <h1 class="text-xl font-heading font-bold text-slate-900">{{ listing.program_title }}</h1>
+          <div class="flex gap-4 text-xs font-semibold">
+            <NuxtLink :to="`/admin/programs/${programId}/skills`" class="text-purple-600 hover:text-purple-700">Skills</NuxtLink>
+            <NuxtLink :to="`/admin/programs/${programId}/meeting`" class="text-purple-600 hover:text-purple-700">Meeting view</NuxtLink>
+          </div>
           <p class="text-xs text-slate-500">
             Program seats:
             <strong class="text-slate-800">

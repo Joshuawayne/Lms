@@ -1,5 +1,7 @@
 """Composition root: connect framework adapters and application capabilities."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from http import HTTPStatus
 
 from fastapi import FastAPI, Request
@@ -44,11 +46,21 @@ from app.modules.identity.infrastructure.postgres import (
 from app.modules.identity.infrastructure.supabase_auth import SupabaseAuthAdapter
 from app.modules.live_classes.application.ports import LiveClassRepositoryPort
 from app.modules.live_classes.infrastructure.postgres import PostgresLiveClassRepository
+from app.modules.notifications.application.ports import (
+    EmailSenderPort,
+    NotificationRepositoryPort,
+)
+from app.modules.notifications.application.use_cases import DispatchEmailsUseCase
+from app.modules.notifications.infrastructure.email import LogEmailSender, ResendEmailSender
+from app.modules.notifications.infrastructure.postgres import PostgresNotificationRepository
+from app.modules.notifications.infrastructure.worker import EmailDispatchWorker
 from app.modules.people.application.errors import PeopleServiceUnavailableError
+from app.modules.people.application.parent_portal import ParentPortalRepositoryPort
 from app.modules.people.application.ports import (
     FamilyPortalRepositoryPort,
     PublicLegalDocumentRepositoryPort,
 )
+from app.modules.people.infrastructure.parent_postgres import PostgresParentPortalRepository
 from app.modules.people.infrastructure.postgres import (
     PostgresFamilyPortalRepository,
     PostgresPublicLegalDocumentRepository,
@@ -68,8 +80,11 @@ from app.modules.programs.infrastructure.postgres import (
 )
 from app.modules.reports.application.ports import ReportRepositoryPort
 from app.modules.reports.infrastructure.postgres import PostgresReportRepository
+from app.modules.skills.application.ports import SkillRepositoryPort
+from app.modules.skills.infrastructure.postgres import PostgresSkillRepository
 from app.modules.submissions.application.ports import SubmissionRepositoryPort
 from app.modules.submissions.infrastructure.postgres import PostgresSubmissionRepository
+from app.modules.submissions.infrastructure.retention import LearningEventRetention
 from app.shared.application.database_probe import DatabaseProbe
 
 
@@ -92,6 +107,10 @@ def create_app(
     activity_repository: ActivityRepositoryPort | None = None,
     submission_repository: SubmissionRepositoryPort | None = None,
     live_class_repository: LiveClassRepositoryPort | None = None,
+    parent_portal_repository: ParentPortalRepositoryPort | None = None,
+    notification_repository: NotificationRepositoryPort | None = None,
+    skill_repository: SkillRepositoryPort | None = None,
+    email_sender: EmailSenderPort | None = None,
 ) -> FastAPI:
     settings = settings if settings is not None else Settings()
     if settings.database_url is not None:
@@ -142,6 +161,17 @@ def create_app(
             submission_repository = PostgresSubmissionRepository(portal_factory)
         if live_class_repository is None:
             live_class_repository = PostgresLiveClassRepository(portal_factory)
+        if parent_portal_repository is None:
+            api_factory = (
+                create_connection_factory(settings.database_url, settings.database_sslrootcert)
+                if settings.database_url is not None
+                else None
+            )
+            parent_portal_repository = PostgresParentPortalRepository(portal_factory, api_factory)
+        if notification_repository is None:
+            notification_repository = PostgresNotificationRepository(portal_factory)
+        if skill_repository is None:
+            skill_repository = PostgresSkillRepository(portal_factory)
 
     if (
         settings.supabase_url is not None
@@ -164,7 +194,52 @@ def create_app(
             secret_key=settings.supabase_secret_key,
         )
 
+    if email_sender is None:
+        if settings.email_provider == "resend" and settings.resend_api_key is not None:
+            email_sender = ResendEmailSender(
+                settings.resend_api_key, settings.email_from, reply_to=settings.email_reply_to
+            )
+        elif settings.email_provider == "log":
+            email_sender = LogEmailSender()
+
+    worker: EmailDispatchWorker | None = None
+    if (
+        settings.notifications_worker_enabled
+        and settings.environment != "test"
+        and notification_repository is not None
+        and email_sender is not None
+    ):
+        worker = EmailDispatchWorker(
+            DispatchEmailsUseCase(
+                notification_repository, email_sender, token_cipher, settings.public_app_url
+            ),
+            interval_seconds=settings.notifications_worker_interval_seconds,
+        )
+
+    retention: LearningEventRetention | None = None
+    if settings.portal_database_url is not None and settings.environment != "test":
+        retention = LearningEventRetention(
+            create_portal_connection_factory(
+                settings.portal_database_url, settings.database_sslrootcert
+            )
+        )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        if worker is not None:
+            worker.start()
+        if retention is not None:
+            retention.start()
+        try:
+            yield
+        finally:
+            if worker is not None:
+                await worker.stop()
+            if retention is not None:
+                await retention.stop()
+
     app = FastAPI(
+        lifespan=lifespan,
         title="Jjenga Code LMS API",
         version=__version__,
         description=(
@@ -202,6 +277,10 @@ def create_app(
     app.state.activity_repository = activity_repository
     app.state.submission_repository = submission_repository
     app.state.live_class_repository = live_class_repository
+    app.state.parent_portal_repository = parent_portal_repository
+    app.state.notification_repository = notification_repository
+    app.state.skill_repository = skill_repository
+    app.state.email_sender = email_sender
 
     @app.exception_handler(ApiProblem)
     async def handle_problem(request: Request, error: ApiProblem) -> JSONResponse:

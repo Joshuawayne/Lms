@@ -36,6 +36,7 @@ from app.modules.submissions.domain.entities import (
     SubmissionDraft,
     SubmissionStatus,
 )
+from app.modules.submissions.domain.learner_work import LearnerAssignmentSummary, LearningEvent
 
 _CONNECTIVITY_ERRORS = (
     psycopg.OperationalError,
@@ -261,3 +262,131 @@ class PostgresSubmissionRepository(SubmissionRepositoryPort):
             },
         )
         return _uuid(row["assignment_id"])
+
+    # ── the learner's own work ──
+    async def _learner(
+        self, scope: PortalTxScope, sql: str, params: dict[str, Any], *, many: bool = False
+    ) -> Any:
+        with _database_errors():
+            async with (
+                self._connect() as conn,
+                conn.transaction(),
+                conn.cursor(row_factory=dict_row) as cur,
+            ):
+                await apply_portal_tx_scope(
+                    cur,
+                    session_token_hash=scope.session_token_hash,
+                    account_id=scope.account_id,
+                    supabase_user_id=scope.supabase_user_id,
+                )
+                await cur.execute(sql, params)
+                return await cur.fetchall() if many else await cur.fetchone()
+
+    async def learner_assignments(self, scope: PortalTxScope) -> list[LearnerAssignmentSummary]:
+        row = await self._learner(scope, "SELECT lms.learner_assignments() AS doc", {})
+        return [
+            LearnerAssignmentSummary(
+                assignment_id=str(a["assignment_id"]),
+                title=a["title"],
+                class_name=a["class_name"],
+                category=str(a["category"]),
+                due_on=_day(a.get("due_on")),
+                status=str(a["status"]),
+                created_at=_moment(a.get("created_at")),
+                latest_attempt=a.get("latest_attempt"),
+                latest_status=a.get("latest_status"),
+                has_draft=bool(a.get("has_draft")),
+            )
+            for a in row["doc"] or []
+        ]
+
+    async def learner_assignment(
+        self, scope: PortalTxScope, assignment_id: uuid.UUID
+    ) -> dict[str, Any]:
+        row = await self._learner(
+            scope, "SELECT lms.learner_assignment(%(a)s) AS doc", {"a": assignment_id}
+        )
+        return dict(row["doc"] or {})
+
+    async def save_learner_draft(
+        self,
+        scope: PortalTxScope,
+        assignment_id: uuid.UUID,
+        answers: dict[str, Any],
+        note: str | None,
+        url: str | None,
+    ) -> datetime:
+        row = await self._learner(
+            scope,
+            "SELECT lms.save_learner_draft(%(a)s, %(ans)s, %(n)s, %(u)s) AS at",
+            {"a": assignment_id, "ans": Jsonb(answers), "n": note, "u": url},
+        )
+        at: datetime = row["at"]
+        return at
+
+    async def learner_submit(
+        self,
+        scope: PortalTxScope,
+        assignment_id: uuid.UUID,
+        answers: dict[str, Any],
+        note: str | None,
+        url: str | None,
+        shared_device: bool,
+    ) -> uuid.UUID:
+        row = await self._learner(
+            scope,
+            "SELECT lms.learner_submit(%(a)s, %(ans)s, %(n)s, %(u)s, %(s)s) AS id",
+            {"a": assignment_id, "ans": Jsonb(answers), "n": note, "u": url, "s": shared_device},
+        )
+        return _uuid(row["id"])
+
+    async def log_learning_events(
+        self, scope: PortalTxScope, events: list[LearningEvent], shared_device: bool
+    ) -> int:
+        row = await self._learner(
+            scope,
+            "SELECT lms.log_learning_events(%(e)s, %(s)s) AS n",
+            {"e": Jsonb([e.as_json() for e in events]), "s": shared_device},
+        )
+        return int(row["n"])
+
+    async def learner_feedback(self, scope: PortalTxScope) -> list[dict[str, Any]]:
+        row = await self._learner(scope, "SELECT lms.learner_feedback() AS doc", {})
+        return list(row["doc"] or [])
+
+    async def learner_goals(self, scope: PortalTxScope) -> dict[str, Any]:
+        row = await self._learner(scope, "SELECT lms.learner_goals_view() AS doc", {})
+        return dict(row["doc"] or {})
+
+    async def add_learner_goal(self, scope: PortalTxScope, text: str) -> uuid.UUID:
+        row = await self._learner(scope, "SELECT lms.add_learner_goal(%(t)s) AS id", {"t": text})
+        return _uuid(row["id"])
+
+    async def set_learner_goal_status(
+        self, scope: PortalTxScope, goal_id: uuid.UUID, status: str
+    ) -> None:
+        await self._learner(
+            scope,
+            "SELECT lms.set_learner_goal_status(%(g)s, %(s)s)",
+            {"g": goal_id, "s": status},
+        )
+
+    async def learner_portfolio(self, scope: PortalTxScope) -> list[dict[str, Any]]:
+        row = await self._learner(scope, "SELECT lms.learner_portfolio() AS doc", {})
+        return list(row["doc"] or [])
+
+    async def save_portfolio_story(
+        self, scope: PortalTxScope, submission_id: uuid.UUID, story: dict[str, Any]
+    ) -> None:
+        await self._learner(
+            scope,
+            "SELECT lms.save_portfolio_story(%(s)s, %(p)s, %(w)s, %(b)s, %(c)s, %(f)s)",
+            {
+                "s": submission_id,
+                "p": story.get("problem"),
+                "w": story.get("for_whom"),
+                "b": story.get("what_i_built"),
+                "c": story.get("what_i_changed"),
+                "f": story.get("featured", True),
+            },
+        )

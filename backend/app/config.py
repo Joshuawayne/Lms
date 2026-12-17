@@ -80,6 +80,28 @@ class Settings(BaseSettings):
     submission_rate_window_seconds: int = Field(default=60, ge=1)
     max_request_body_bytes: int = Field(default=16384, ge=1024)
 
+    # Children sign in with a username; their sign-in identity uses <username>@<this domain>.
+    # Use a subdomain you control (no mailbox needed); nothing is ever emailed to it.
+    learner_login_domain: str = Field(
+        default="learners.jjengacode.test",
+        pattern=r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$",
+    )
+    # Shorter sessions when someone signs in on a shared device.
+    shared_device_idle_timeout_seconds: int = Field(default=900, ge=60, le=86400)
+    shared_device_absolute_timeout_seconds: int = Field(default=7200, ge=300, le=604800)
+
+    # Notifications (see docs/operations/notifications.md). "log" records emails without sending
+    # them; "resend" sends through the Resend API. "none" queues emails but never sends them.
+    email_provider: Literal["none", "log", "resend"] = "log"
+    email_from: str = "Jjenga Code <no-reply@jjengacode.test>"
+    email_reply_to: str | None = None
+    resend_api_key: SecretStr | None = None
+    # Signing secret (whsec_...) of the provider webhook that reports delivery, bounces and
+    # complaints to POST /api/v1/webhooks/email/resend.
+    email_webhook_secret: SecretStr | None = None
+    notifications_worker_enabled: bool = True
+    notifications_worker_interval_seconds: float = Field(default=10.0, ge=1.0, le=300.0)
+
     @field_validator(
         "database_url",
         "portal_database_url",
@@ -89,6 +111,9 @@ class Settings(BaseSettings):
         "supabase_secret_key",
         "supabase_jwt_legacy_secret",
         "auth_token_encryption_key",
+        "resend_api_key",
+        "email_webhook_secret",
+        "email_reply_to",
         mode="before",
     )
     @classmethod
@@ -160,6 +185,8 @@ class Settings(BaseSettings):
             )
         if self.environment == "production" and not self.public_app_url.startswith("https://"):
             raise ValueError("LMS_PUBLIC_APP_URL must use HTTPS in production")
+        if self.email_provider == "resend" and self.resend_api_key is None:
+            raise ValueError("LMS_RESEND_API_KEY is required when LMS_EMAIL_PROVIDER=resend")
         return self
 
     @property

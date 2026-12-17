@@ -10,6 +10,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import type { components } from '~/api/generated/types'
+import GuardianInvitationPanel from '~/features/people/components/GuardianInvitationPanel.vue'
 
 definePageMeta({
   layout: 'admin',
@@ -369,6 +370,12 @@ function formatDateTime(iso: string | null | undefined): string {
           </div>
         </div>
       </div>
+
+      <!-- ── Family portal invitation ────────────────────────────────────── -->
+      <GuardianInvitationPanel
+        :guardian-id="guardianId"
+        :version="`${guardian.profile.updated_at}|${JSON.stringify(guardian.relationships)}`"
+      />
 
       <!-- ── Linked Learners & Authority Relationships ────────────────────── -->
       <div class="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">

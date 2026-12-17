@@ -11,6 +11,7 @@
      (POST /api/v1/auth/mfa/totp/verify) to reach `aal2` assurance before entering `/admin`.
   4. Provides local (current device) and global (all devices) sign-out controls.
   5. Sends active teachers (password only, no MFA) to the teacher portal at /teacher.
+  6. Sends active, verified parents (password only) to the family portal at /parent.
 -->
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
@@ -25,7 +26,9 @@ useHead({
 const { $api } = useNuxtApp()
 const auth = useAuthSessionStore()
 
-const email = ref('')
+const route = useRoute()
+// The invitation page sends a new parent here with their email filled in.
+const email = ref(typeof route.query.email === 'string' ? route.query.email.slice(0, 254) : '')
 const password = ref('')
 const totpCode = ref('')
 const friendlyName = ref('Jjenga Code Authenticator')
@@ -108,6 +111,10 @@ async function handleSignIn() {
     } else if (auth.isActiveTeacher && !context.roles.some(r => r.role === 'administrator')) {
       // Teachers sign in with a password only; administrators who also teach go through MFA first.
       await navigateTo('/teacher')
+    } else if (auth.isActiveParent && !context.roles.some(r => r.role === 'administrator')) {
+      await navigateTo('/parent')
+    } else if (auth.isActiveLearner) {
+      await navigateTo('/learner')
     }
   } catch {
     // Clear password field on failed attempt so user can re-enter it,
@@ -329,6 +336,15 @@ async function handleSignOut(scope: 'local' | 'global' = 'local') {
           </button>
         </form>
 
+        <NuxtLink
+          v-if="!auth.currentUser"
+          to="/learner/sign-in"
+          class="block text-center text-sm font-semibold text-emerald-700 hover:underline"
+          data-testid="learner-sign-in-link"
+        >
+          I'm a learner — sign in with my username
+        </NuxtLink>
+
         <!-- 2. Administrator MFA Enrolment & Verification Flow -->
         <div
           v-else-if="auth.requiresMfa"
@@ -478,6 +494,27 @@ async function handleSignOut(scope: 'local' | 'global' = 'local') {
             class="block w-full text-center rounded-full bg-purple-600 hover:bg-purple-700 text-white font-semibold py-3 px-6 text-sm transition-colors"
           >
             Continue to Teacher Portal
+          </NuxtLink>
+        </div>
+
+        <!-- 3c. Active Parent -->
+        <div
+          v-else-if="auth.isActiveParent"
+          data-testid="parent-ready-panel"
+          class="space-y-4"
+        >
+          <div class="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 text-sm text-emerald-950 space-y-1">
+            <p class="font-semibold">
+              Signed in as a parent
+            </p>
+            <p>See what your child has been building, what is coming up, and how to support them at home.</p>
+          </div>
+
+          <NuxtLink
+            to="/parent"
+            class="block w-full text-center rounded-full bg-purple-600 hover:bg-purple-700 text-white font-semibold py-3 px-6 text-sm transition-colors"
+          >
+            Continue to Family Portal
           </NuxtLink>
         </div>
 

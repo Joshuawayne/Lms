@@ -59,3 +59,6 @@ export function newBlockId(existing: string[]): string {
     if (!existing.includes(id)) return id
   }
 }
+
+/** Result of a learner's "check my answers" for one question (for learning; never a score). */
+export interface AnswerCheck { correct: boolean, feedback?: string | null }

@@ -285,6 +285,10 @@ function formatPathway(p: string): string {
             <span>Classes &amp; enrolment</span>
             <UIcon name="i-lucide-arrow-right" class="w-4 h-4" />
           </NuxtLink>
+          <div class="flex items-center gap-4 text-xs font-semibold">
+            <NuxtLink :to="`/admin/programs/${prog.id}/skills`" class="text-purple-600 hover:text-purple-700">Skills</NuxtLink>
+            <NuxtLink :to="`/admin/programs/${prog.id}/meeting`" class="text-purple-600 hover:text-purple-700">Meeting view</NuxtLink>
+          </div>
         </div>
       </div>
     </div>

@@ -6,9 +6,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { BLOCKS } from '~/features/activities/blocks/registry'
-import type { Block } from '~/features/activities/blocks/types'
+import type { AnswerCheck, Block } from '~/features/activities/blocks/types'
 
-const props = defineProps<{ blocks: Block[], title: string, revealAnswers?: boolean }>()
+const props = defineProps<{
+  blocks: Block[]
+  title: string
+  revealAnswers?: boolean
+  /** Learner "check my answers" results by question block id (never a score). */
+  checks?: Record<string, AnswerCheck>
+}>()
 const answers = defineModel<Record<string, string | undefined>>('answers', { default: () => ({}) })
 
 // Visit order: linear, except a decision jumps to its target; "end" finishes.
@@ -65,6 +71,15 @@ watch(() => props.blocks, restart, { immediate: true, deep: true })
         @update:answer="(v: string | undefined) => (answers = { ...answers, [b.id]: v })"
         @choose="(goto: string) => choose(b.id, goto)"
       />
+      <p
+        v-if="checks?.[b.id]"
+        class="mt-2 text-sm rounded-lg px-3 py-2"
+        :class="checks[b.id]!.correct ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'"
+        :data-testid="`check-${b.id}`"
+      >
+        <span class="font-semibold">{{ checks[b.id]!.correct ? 'Yes, that works!' : 'Not yet. Have another think.' }}</span>
+        <span v-if="checks[b.id]!.feedback" class="ml-1">{{ checks[b.id]!.feedback }}</span>
+      </p>
     </section>
     <div v-if="finished" class="flex items-center justify-between rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3">
       <span class="text-sm font-semibold text-emerald-800">End of activity</span>
